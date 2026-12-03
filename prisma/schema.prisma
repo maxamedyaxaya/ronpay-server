@@ -286,7 +286,10 @@ model HeldReward {
 model WeeklyReward {
   /// Monday of the week (Somalia time), as a date.
   weekStart   DateTime @id @db.Date
+  /// The sum of the 7 days (or, for old rows with no dayAmounts, the total split by 7).
   weeklyTotal BigInt
+  /// Mon–Sun, each set by the admin (§4.6). Empty on old rows: every day = weeklyTotal ÷ 7.
+  dayAmounts  BigInt[] @default([])
   createdAt   DateTime @default(now())
 
   @@map("weekly_rewards")

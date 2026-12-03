@@ -1,14 +1,21 @@
-import { env, devTools } from '../lib/env.ts';
+import { emailTestMode, env } from '../lib/env.ts';
 import { logger } from '../lib/logger.ts';
 
 /**
  * Sends the 6-digit codes (CLAUDE.md §4.1). EMAIL_PROVIDER picks the service:
- *  - console: development only. Nothing is sent; the last code is kept in memory so the apps'
- *    test-mode box can show it (GET /dev/code). Never used in production.
+ *  - console: TEST MODE (until Brevo is set up), live or local. Nothing is sent; the last code
+ *    is kept in memory for 15 minutes: the member sees their own confirm code (GET /dev/code)
+ *    and the admin sees reset codes on the member's page.
  *  - brevo / resend: the real services, with an API key in .env.
  */
-const lastCodes = new Map<string, string>();
-export const devLastCode = (email: string, purpose: string) => (devTools ? (lastCodes.get(`${purpose}:${email}`) ?? null) : null);
+const CODE_MINUTES = 15;
+const lastCodes = new Map<string, { code: string; at: number }>();
+/** The newest code "sent" to this address in test mode, while it is still valid. */
+export function testModeCode(email: string, purpose: 'confirm' | 'reset') {
+  if (!emailTestMode) return null;
+  const c = lastCodes.get(`${purpose}:${email.toLowerCase()}`);
+  return c && Date.now() - c.at < CODE_MINUTES * 60_000 ? c.code : null;
+}
 
 const subjects = { confirm: 'Confirm your RoomPay email', reset: 'Your RoomPay password reset code' } as const;
 
@@ -21,9 +28,8 @@ export async function sendCode(to: string, purpose: 'confirm' | 'reset', code: s
 <p>Use it to ${what}. It works for 15 minutes.</p><p style="color:#666">If you didn’t ask for this, you can ignore this email.</p></div>`;
 
   if (env.EMAIL_PROVIDER === 'console') {
-    if (!devTools) throw new Error('EMAIL_PROVIDER=console is not allowed in production');
-    lastCodes.set(`${purpose}:${to}`, code);
-    logger.info({ purpose }, 'email code created (console mode: not sent)');
+    lastCodes.set(`${purpose}:${to.toLowerCase()}`, { code, at: Date.now() });
+    logger.info({ purpose }, 'email code created (test mode: not sent)');
     return;
   }
   const from = parseFrom(env.EMAIL_FROM);

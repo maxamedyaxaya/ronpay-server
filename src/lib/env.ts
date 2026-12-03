@@ -34,3 +34,9 @@ export const env = schema.parse(process.env);
 export const isProd = env.NODE_ENV === 'production';
 /** Test-mode helpers (codes shown on screen, "act as admin") exist only outside production. */
 export const devTools = !isProd;
+/**
+ * Test mode for email codes: no email service yet (EMAIL_PROVIDER="console"), live or local.
+ * Nothing is emailed; a member sees their own confirm code in the apps, and reset codes are shown
+ * only to the admin (showing them publicly would let anyone take over any account).
+ */
+export const emailTestMode = env.EMAIL_PROVIDER === 'console';

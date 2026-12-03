@@ -15,6 +15,8 @@ import { loadSettings } from './settings.ts';
  *
  * A code is required: a member's invite code or a package link (that member earns the link
  * reward and one slot is used), or the RoomPay code (nobody earns, no slot).
+ * A member can buy a tier again only when every package they own of that tier is full (all
+ * slots used, §4.4).
  * The buyer's first package also pays their inviter the invite reward once (§4.5.1), unless it
  * was bought through that same inviter's link or code (then only the link reward, §4.5.2).
  */
@@ -24,6 +26,13 @@ export async function buyPackage(tx: Tx, buyerId: string, tier: Tier, code: stri
   const item = await tx.packageTier.findUnique({ where: { tier } });
   if (!item || !item.visible) throw new ApiError('NOT_FOUND', 'Package not found');
   const s = await loadSettings(tx);
+
+  // No buying a tier again while a package of that tier still has free slots (§4.4, Dec 2026).
+  const mine = await tx.package.findMany({ where: { memberId: buyerId, tier }, select: { _count: { select: { sales: true } } } });
+  const open = mine.find((p) => p._count.sales < s.packageLinkSlots);
+  if (open) {
+    throw new ApiError('PACKAGE_NOT_FULL', 'You can buy this package again when all its slots are used', { used: open._count.sales, slots: s.packageLinkSlots });
+  }
 
   // Every check first, so a refused code or a low balance writes nothing.
   const link = linkCode ? await findExactLink(tx, buyerId, linkCode, tier, true) : await findFreeLink(tx, buyerId, code, tier, true);

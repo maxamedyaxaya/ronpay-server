@@ -3,12 +3,14 @@ import { initialsOf, INVITE_CODE_PATTERN, maskNumber } from '../lib/codes.ts';
 import { ApiError } from '../lib/errors.ts';
 import { formatUsd, parseUsd, percentOf } from '../lib/money.ts';
 import { prisma } from '../lib/prisma.ts';
-import { dayOf, periodStart, startOfDayAt, weekStartOf } from '../lib/time.ts';
+import { addDays, dayOf, periodStart, startOfDayAt, weekdayIndex, weekStartOf } from '../lib/time.ts';
 import { audit } from './audit.ts';
-import { dailyAmountOf } from './daily.ts';
+import { sumAmounts, weekAmounts } from './daily.ts';
 import { addTx, balanceOf, lockMember } from './ledger.ts';
 import { loadSettings } from './settings.ts';
+import { emailTestMode } from '../lib/env.ts';
 import { requestPasswordReset } from './auth.ts';
+import { testModeCode } from './email.ts';
 import * as wallet from './wallet.ts';
 
 /**
@@ -310,6 +312,19 @@ export async function sendPasswordReset(adminId: string, id: string) {
   if (!m) throw new ApiError('NOT_FOUND', 'Member not found');
   await requestPasswordReset(m.email);
   await audit(prisma, adminId, 'Sent password reset email', m.name, null, null, null, id);
+}
+
+/**
+ * Test mode (no email service yet): the member's current codes, so support can give them on
+ * WhatsApp. Viewing them is written to the audit log, because a reset code opens the account.
+ */
+export async function testCodes(adminId: string, id: string) {
+  if (!emailTestMode) return { testMode: false, confirm: null, reset: null };
+  const m = await prisma.member.findUnique({ where: { id } });
+  if (!m) throw new ApiError('NOT_FOUND', 'Member not found');
+  const codes = { testMode: true, confirm: testModeCode(m.email, 'confirm'), reset: testModeCode(m.email, 'reset') };
+  if (codes.confirm || codes.reset) await audit(prisma, adminId, 'Viewed test-mode email codes', m.name, null, null, null, id);
+  return codes;
 }
 
 // ---------- Referral tree ----------
@@ -624,7 +639,8 @@ export async function rejectWithdrawal(adminId: string, id: string, reason: stri
 
 export async function getSettings() {
   const s = await loadSettings();
-  const week = await prisma.weeklyReward.findFirst({ where: { weekStart: { lte: weekStartOf(dayOf()) } }, orderBy: { weekStart: 'desc' } });
+  const thisMonday = weekStartOf(dayOf());
+  const [days, nextDays] = await Promise.all([weekAmounts(prisma, thisMonday), weekAmounts(prisma, addDays(thisMonday, 7))]);
   return {
     inviteReward: s.inviteReward,
     packageLinkRewardPercent: s.packageLinkRewardPercent,
@@ -632,7 +648,8 @@ export async function getSettings() {
     housePurchaseCode: s.housePurchaseCode,
     withdraw: { minimum: s.withdrawMinimum, dailyLimit: s.withdrawDailyLimit, holdDays: s.newAccountHoldDays, feePercent: s.withdrawFeePercent },
     notes: { deposit: s.depositNote, withdraw: s.withdrawNote },
-    daily: { enabled: s.dailyEnabled, weeklyTotal: week?.weeklyTotal ?? 0n, missedRule: s.missedDayRule },
+    /** days / nextDays: Mon–Sun of this week and next week (next = this week's unless set on its own). */
+    daily: { enabled: s.dailyEnabled, missedRule: s.missedDayRule, weeklyTotal: sumAmounts(days), days, nextDays, thisWeekStart: thisMonday },
     leaderboard: { enabled: s.leaderboardEnabled, periods: s.leaderboardPeriods, size: s.leaderboardSize, hideFlagged: s.leaderboardHideFlagged },
     supportWhatsApp: s.supportWhatsApp,
     whatsappGroupUrl: s.whatsappGroupUrl,
@@ -641,6 +658,9 @@ export async function getSettings() {
   };
 }
 export type AdminSettings = Awaited<ReturnType<typeof getSettings>>;
+/** What the admin sends for the daily reward: the 7 day amounts (Mon–Sun) and which week they are for. */
+export type DailyChange = { enabled: boolean; missedRule: AdminSettings['daily']['missedRule']; days: bigint[]; week: 'this' | 'next' };
+export type SettingsChange = Partial<Omit<AdminSettings, 'daily'>> & { daily?: DailyChange };
 
 const describe = (v: unknown): string =>
   typeof v === 'bigint' ? formatUsd(v) : Array.isArray(v) ? v.join(', ') : typeof v === 'object' && v ? JSON.stringify(v, (_k, x) => (typeof x === 'bigint' ? formatUsd(x) : x)) : String(v);
@@ -648,7 +668,7 @@ const describe = (v: unknown): string =>
 const twoDecimals = (p: number) => Math.abs(Math.round(p * 100) - p * 100) < 1e-6;
 
 /** Save part of the settings. Each changed value gets its own audit line with before/after. */
-export async function saveSettings(adminId: string, change: Partial<AdminSettings>, label: string) {
+export async function saveSettings(adminId: string, change: SettingsChange, label: string) {
   const c = change;
   if (c.withdraw) {
     const w = c.withdraw;
@@ -665,7 +685,7 @@ export async function saveSettings(adminId: string, change: Partial<AdminSetting
     if (!INVITE_CODE_PATTERN.test(c.housePurchaseCode)) throw new ApiError('VALIDATION', 'The RoomPay code has 6 letters and numbers, without 0, O, 1, I or L.');
     if (await prisma.member.findUnique({ where: { inviteCode: c.housePurchaseCode } })) throw new ApiError('VALIDATION', 'A member already has this code. Pick another one.');
   }
-  if (c.daily && c.daily.weeklyTotal < 0n) throw new ApiError('VALIDATION', 'The weekly total can’t be negative.');
+  if (c.daily && (c.daily.days.length !== 7 || c.daily.days.some((d) => d < 0n))) throw new ApiError('VALIDATION', 'Set an amount (0 or more) for each of the 7 days.');
   if (c.leaderboard && c.leaderboard.periods.length === 0) throw new ApiError('VALIDATION', 'Show at least one period.');
   if (c.supportWhatsApp !== undefined && !/^\d{8,15}$/.test(c.supportWhatsApp))
     throw new ApiError('VALIDATION', 'WhatsApp number: digits only, with the country code (e.g. 252631234567).');
@@ -693,14 +713,21 @@ export async function saveSettings(adminId: string, change: Partial<AdminSetting
 
   await prisma.$transaction(async (tx) => {
     await tx.settings.update({ where: { id: 1 }, data });
-    // A new weekly total applies from this week's Monday (§4.6).
-    if (c.daily && c.daily.weeklyTotal !== before.daily.weeklyTotal) {
-      const weekStart = weekStartOf(dayOf());
-      await tx.weeklyReward.upsert({ where: { weekStart }, update: { weeklyTotal: c.daily.weeklyTotal }, create: { weekStart, weeklyTotal: c.daily.weeklyTotal } });
+    // The 7 day amounts apply from this week's or next week's Monday (§4.6), and to every week
+    // after it until the admin sets another one.
+    if (c.daily) {
+      const was = c.daily.week === 'next' ? before.daily.nextDays : before.daily.days;
+      if (c.daily.days.some((d, i) => d !== was[i])) {
+        const weekStart = c.daily.week === 'next' ? addDays(weekStartOf(dayOf()), 7) : weekStartOf(dayOf());
+        const row = { dayAmounts: c.daily.days, weeklyTotal: sumAmounts(c.daily.days) };
+        await tx.weeklyReward.upsert({ where: { weekStart }, update: row, create: { weekStart, ...row } });
+      }
     }
     for (const [k, v] of Object.entries(c) as [keyof AdminSettings, unknown][]) {
-      const b = describe(before[k]);
-      const a = describe(v);
+      // Daily: compare the same fields on both sides (the week the admin saved).
+      const d = c.daily;
+      const b = describe(k === 'daily' && d ? { enabled: before.daily.enabled, missedRule: before.daily.missedRule, week: d.week, days: d.week === 'next' ? before.daily.nextDays : before.daily.days } : before[k]);
+      const a = describe(k === 'daily' && d ? { enabled: d.enabled, missedRule: d.missedRule, week: d.week, days: d.days } : v);
       if (b !== a) await audit(tx, adminId, 'Changed setting', `${label} · ${k}`, b, a);
     }
   });
@@ -712,7 +739,7 @@ export async function getRewardStats() {
   const t0 = startOfDayAt(dayOf());
   const since = (d: Date) => sumAmount({ type: 'DAILY_REWARD', createdAt: { gte: d } });
   const [today, week, month, settings] = await Promise.all([since(t0), since(new Date(Date.now() - 7 * DAY)), since(new Date(Date.now() - 30 * DAY)), getSettings()]);
-  return { today, week, month, dailyAmount: dailyAmountOf(settings.daily.weeklyTotal) };
+  return { today, week, month, dailyAmount: settings.daily.days[weekdayIndex(dayOf())] };
 }
 
 export async function getLeaderboard(period: 'today' | 'week' | 'month' | 'all') {

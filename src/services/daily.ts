@@ -7,34 +7,41 @@ import { loadSettings } from './settings.ts';
 type Db = Tx | typeof prisma;
 
 /**
- * Daily reward (CLAUDE.md §4.6). The admin sets one weekly total; the newest one set for this
- * week or before applies, so a new 7-day cycle starts by itself every Monday (Somalia time).
- * Daily amount = weekly ÷ 7 to 4 decimals (half rounded up): $0.10 → $0.0143.
+ * Daily reward (CLAUDE.md §4.6). The admin sets the 7 day amounts (Mon–Sun) of a week; the newest
+ * week set at or before this one applies, so a new 7-day cycle starts by itself every Monday
+ * (Somalia time). Old weeks saved as only a total pay total ÷ 7 each day (half rounded up):
+ * $0.10 → $0.0143.
  */
 export const dailyAmountOf = (weekly: bigint) => (weekly * 2n + 7n) / 14n;
 
-async function weeklyTotal(db: Db, weekStart: Date) {
+/** The 7 day amounts (Mon–Sun) that apply to the week starting on weekStart. */
+export async function weekAmounts(db: Db, weekStart: Date): Promise<bigint[]> {
   const w = await db.weeklyReward.findFirst({ where: { weekStart: { lte: weekStart } }, orderBy: { weekStart: 'desc' } });
-  return w?.weeklyTotal ?? 0n;
+  if (!w) return Array<bigint>(7).fill(0n);
+  return w.dayAmounts.length === 7 ? w.dayAmounts : Array<bigint>(7).fill(dailyAmountOf(w.weeklyTotal));
 }
+
+export const sumAmounts = (days: bigint[]) => days.reduce((a, b) => a + b, 0n);
 
 export async function daily(memberId: string) {
   const today = dayOf();
   const start = weekStartOf(today);
-  const [weekly, claims, packages] = await Promise.all([
-    weeklyTotal(prisma, start),
+  const [days, claims, packages] = await Promise.all([
+    weekAmounts(prisma, start),
     prisma.dailyClaim.findMany({ where: { memberId, day: { gte: start, lte: today } } }),
     prisma.package.count({ where: { memberId } }),
   ]);
   const todayIndex = weekdayIndex(today);
   const claimedDays = claims.map((c) => weekdayIndex(c.day)).sort();
   return {
-    weeklyTotal: weekly,
-    dailyAmount: dailyAmountOf(weekly),
+    weeklyTotal: sumAmounts(days),
+    /** Today's amount; each day of the week can have its own (dayAmounts, Mon–Sun). */
+    dailyAmount: days[todayIndex],
+    dayAmounts: days,
     todayIndex,
     claimedToday: claimedDays.includes(todayIndex),
     claimedDays,
-    canClaim: packages > 0 && weekly > 0n,
+    canClaim: packages > 0 && days[todayIndex] > 0n,
   };
 }
 
@@ -55,8 +62,9 @@ export async function claimDaily(tx: Tx, memberId: string, dayIndex?: number) {
   }
   const day = addDays(start, index);
   if (await tx.dailyClaim.findUnique({ where: { memberId_day: { memberId, day } } })) throw new ApiError('ALREADY_CLAIMED', 'Already claimed today');
-  const amount = dailyAmountOf(await weeklyTotal(tx, start));
-  if (amount <= 0n) throw new ApiError('NOT_AVAILABLE', 'No daily reward this week');
+  // Each day pays its own amount, also a missed day claimed later in the week.
+  const amount = (await weekAmounts(tx, start))[index];
+  if (amount <= 0n) throw new ApiError('NOT_AVAILABLE', 'No daily reward for this day');
   await tx.dailyClaim.create({ data: { memberId, day, amount } });
   await addTx(tx, { memberId, type: 'DAILY_REWARD', amount, day: index + 1 });
   return { amount };

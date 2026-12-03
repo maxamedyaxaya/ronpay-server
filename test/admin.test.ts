@@ -1,7 +1,8 @@
 import { afterAll, beforeEach, describe, expect, it } from 'vitest';
 
 import { hashSecret } from '../src/lib/hash.ts';
-import { balance, call, fund, key, prisma, resetDb, signUp } from './helpers.ts';
+import { balance, buy, call, fund, key, prisma, resetDb, signUp } from './helpers.ts';
+import { dayOf, weekdayIndex } from '../src/lib/time.ts';
 
 /**
  * Admin API (CLAUDE.md §4.10): email + password login, and every admin change
@@ -75,5 +76,64 @@ describe('admin money actions', () => {
     const r = await call('post', '/admin/posters', { title: 'Invite friends', imageUrl: 'blob:http://localhost:3001/x', link: '' }, { token });
     expect(r.body.error.code).toBe('VALIDATION');
     expect(await prisma.poster.count()).toBe(0);
+  }, LONG);
+});
+
+describe('email test mode (§4.1, no email service yet)', () => {
+  it('shows a reset code to the admin only, and writes it to the audit log', async () => {
+    const { token } = await adminLogin();
+    const a = await signUp('Asha Test');
+    expect((await call('post', '/auth/password-reset', { email: a.email })).status).toBe(200);
+    // A member never sees another member's confirm code: only their own.
+    const other = await signUp('Omar Test');
+    const mine = await call('get', '/dev/code?purpose=confirm', undefined, { token: other.token });
+    expect(mine.body.code === null || /^\d{6}$/.test(mine.body.code)).toBe(true);
+
+    const codes = await call('get', `/admin/members/${a.id}/test-codes`, undefined, { token });
+    expect(codes.body.testMode).toBe(true);
+    expect(codes.body.reset).toMatch(/^\d{6}$/);
+    expect(await prisma.auditLog.count({ where: { entityId: a.id, action: 'Viewed test-mode email codes' } })).toBe(1);
+    // Members can't use the admin view.
+    expect((await call('get', `/admin/members/${a.id}/test-codes`, undefined, { token: a.token })).status).toBe(401);
+  }, LONG);
+});
+
+describe('daily reward per day (§4.6)', () => {
+  it('pays each day its own amount, also a missed day claimed later', async () => {
+    const { token } = await adminLogin();
+    const days = [100n, 200n, 300n, 400n, 500n, 600n, 700n]; // Mon $0.01 … Sun $0.07
+    const saved = await call('patch', '/admin/settings', { change: { daily: { enabled: true, days, week: 'this', missedRule: 'CLAIM_UNTIL_WEEK_END' } }, label: 'Daily reward' }, { token });
+    expect(saved.status).toBe(200);
+    const s = await call('get', '/admin/settings', undefined, { token });
+    expect(s.body.daily.days).toEqual(days);
+    expect(s.body.daily.weeklyTotal).toBe(2800n);
+
+    const a = await signUp('Asha Test');
+    await fund(a, 1);
+    await buy(a, 'bronze', 'RPAY23');
+    const today = weekdayIndex(dayOf());
+    const info = await call('get', '/me/daily', undefined, { token: a.token });
+    expect(info.body.dailyAmount).toBe(days[today]);
+    expect((await call('post', '/me/daily/claim', {}, { token: a.token, key: key() })).body.amount).toBe(days[today]);
+    let expected = days[today];
+    if (today > 0) {
+      // Monday was missed; with "claim until week ends" it pays Monday's own amount.
+      expect((await call('post', '/me/daily/claim', { day: 0 }, { token: a.token, key: key() })).body.amount).toBe(days[0]);
+      expected += days[0];
+    }
+    expect(await balance(a)).toBe(expected);
+  }, LONG);
+
+  it('sets next week without changing this week', async () => {
+    const { token } = await adminLogin();
+    const thisWeek = (await call('get', '/admin/settings', undefined, { token })).body.daily.days as bigint[];
+    const next = [0n, 0n, 0n, 0n, 0n, 1000n, 1000n];
+    await call('patch', '/admin/settings', { change: { daily: { enabled: true, days: next, week: 'next', missedRule: 'LOSE' } }, label: 'Daily reward' }, { token });
+    const s = (await call('get', '/admin/settings', undefined, { token })).body.daily;
+    expect(s.days).toEqual(thisWeek);
+    expect(s.nextDays).toEqual(next);
+    // A wrong number of days is refused.
+    const bad = await call('patch', '/admin/settings', { change: { daily: { enabled: true, days: [100n], week: 'this', missedRule: 'LOSE' } } }, { token });
+    expect(bad.status).toBe(400);
   }, LONG);
 });

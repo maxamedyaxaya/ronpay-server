@@ -83,6 +83,7 @@ adminRoutes.post('/admin/members/:id/log-out', async (req, res) => {
   await admin.logoutAllDevices(who(req), id(req));
   res.json(ok);
 });
+adminRoutes.get('/admin/members/:id/test-codes', async (req, res) => res.json(await admin.testCodes(who(req), id(req))));
 adminRoutes.post('/admin/members/:id/password-reset', async (req, res) => {
   await admin.sendPasswordReset(who(req), id(req));
   res.json(ok);
@@ -160,7 +161,7 @@ const settingsChange = z
     housePurchaseCode: z.string().max(10),
     withdraw: z.object({ minimum: money, dailyLimit: money, holdDays: z.number().int(), feePercent: z.number() }),
     notes: z.object({ deposit: z.string().max(300), withdraw: z.string().max(300) }),
-    daily: z.object({ enabled: z.boolean(), weeklyTotal: money, missedRule: z.enum(['LOSE', 'CLAIM_UNTIL_WEEK_END']) }),
+    daily: z.object({ enabled: z.boolean(), days: z.array(money).length(7), week: z.enum(['this', 'next']).default('this'), missedRule: z.enum(['LOSE', 'CLAIM_UNTIL_WEEK_END']) }),
     leaderboard: z.object({ enabled: z.boolean(), periods: z.array(z.enum(PERIODS)), size: z.number().int().min(3).max(100), hideFlagged: z.boolean() }),
     supportWhatsApp: z.string().max(20),
     whatsappGroupUrl: z.string().max(300),

@@ -33,5 +33,5 @@ export async function seedBasics() {
 
   // Starting weekly total $0.10 (admin-editable), from this week on.
   const weekStart = weekStartOf(dayOf());
-  if ((await prisma.weeklyReward.count()) === 0) await prisma.weeklyReward.create({ data: { weekStart, weeklyTotal: 1000n } });
+  if ((await prisma.weeklyReward.count()) === 0) await prisma.weeklyReward.create({ data: { weekStart, weeklyTotal: 1001n, dayAmounts: Array<bigint>(7).fill(143n) } });
 }

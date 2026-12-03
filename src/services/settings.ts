@@ -1,4 +1,5 @@
 import type { Tier } from '../generated/prisma/client.ts';
+import { emailTestMode } from '../lib/env.ts';
 import { prisma, type Tx } from '../lib/prisma.ts';
 
 type Db = Tx | typeof prisma;
@@ -53,5 +54,7 @@ export async function getConfig() {
     withdraw: { minimum: s.withdrawMinimum, dailyLimit: s.withdrawDailyLimit, feePercent: s.withdrawFeePercent },
     notes: { deposit: s.depositNote, withdraw: s.withdrawNote },
     leaderboardPeriods: s.leaderboardPeriods,
+    /** No email service yet: the apps explain how to get codes (CLAUDE.md §4.1). */
+    testMode: emailTestMode,
   };
 }

@@ -110,20 +110,35 @@ describe('invite reward (§4.5.1)', () => {
 });
 
 describe('package link (§4.5.2)', () => {
-  it('pays the code owner 90% of the price and uses one slot of their oldest package', async () => {
+  it('pays the code owner 90% of the price and uses one slot of their package', async () => {
     const owner = await signUp('Owner Test');
-    await fund(owner, 2);
-    await buy(owner, 'bronze', HOUSE);
+    await fund(owner, 1);
     await buy(owner, 'bronze', HOUSE);
     const buyer = await signUp('Buyer Test');
     await fund(buyer, 1);
     expect((await buy(buyer, 'bronze', owner.inviteCode)).status).toBe(200);
     expect(await balance(owner)).toBe($(0.9));
     const pkgs = (await call('get', '/me/packages', undefined, { token: owner.token })).body;
-    const oldest = pkgs[pkgs.length - 1];
-    expect(oldest.buyers).toHaveLength(1);
-    expect(pkgs[0].buyers).toHaveLength(0);
+    expect(pkgs[0].buyers).toHaveLength(1);
   });
+
+  it('lets a member buy the same tier again only when their package is full (§4.4)', async () => {
+    const owner = await signUp('Owner Test');
+    await fund(owner, 7);
+    await buy(owner, 'bronze', HOUSE);
+    const early = await buy(owner, 'bronze', HOUSE);
+    expect(early.body.error.code).toBe('PACKAGE_NOT_FULL');
+    expect(early.body.error.details).toEqual({ used: 0, slots: 5 });
+    // Another tier is fine.
+    expect((await buy(owner, 'silver', HOUSE)).status).toBe(200);
+    // Once all 5 slots are used, bronze can be bought again.
+    for (let i = 0; i < 5; i++) {
+      const b = await signUp(`Buyer ${i}`);
+      await fund(b, 1);
+      expect((await buy(b, 'bronze', owner.inviteCode)).status).toBe(200);
+    }
+    expect((await buy(owner, 'bronze', HOUSE)).status).toBe(200);
+  }, LONG);
 
   it('refuses a code whose owner has no package of that tier', async () => {
     const owner = await signUp('Owner Test');
