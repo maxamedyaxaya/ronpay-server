@@ -58,3 +58,11 @@ The tests talk to Neon over the internet, so they take several minutes.
 | Cloudflare R2 (posters) | not set up yet: poster uploads answer "not available" until the five `R2_` settings are filled in |
 | Firebase (push) | not set up yet; in-app notifications work |
 | SMS | none, by decision |
+
+## Going live (Render)
+
+`render.yaml` holds the settings (region Ohio, next to Neon). Build: `npm ci --include=dev && npx prisma migrate deploy`
+(new migrations are applied on every deploy). Start: `npm start`. Health check: `/health`.
+Settings to enter in Render: the two Neon links, `APP_SECRET_KEY` (same as your `.env`), `CORS_ORIGINS`,
+`SITE_URL`, and later the Brevo ones. `PROXY_KEY` must be the same on the API, website and admin services.
+On the free plan the service sleeps after 15 minutes without visits; the first visit then takes about a minute.

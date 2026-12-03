@@ -14,6 +14,8 @@ const schema = z.object({
   CORS_ORIGINS: z.string().default('http://localhost:3001,http://localhost:3002,http://localhost:8081'),
   /** Where the member website runs; used in invite and package links. */
   SITE_URL: z.string().default('http://localhost:3002'),
+  /** Shared with the website and admin servers: lets them pass on each visitor's address (for rate limits). */
+  PROXY_KEY: z.union([z.literal(''), z.string().min(32, 'PROXY_KEY: at least 32 characters')]).optional(),
   EMAIL_PROVIDER: z.enum(['console', 'brevo', 'resend']).default('console'),
   BREVO_API_KEY: z.string().optional(),
   RESEND_API_KEY: z.string().optional(),

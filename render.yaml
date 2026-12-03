@@ -1,0 +1,47 @@
+# Render settings for the RoomPay API (Dashboard → New → Blueprint, or copy these into a Web Service).
+# Secrets are never in this file: Render asks for every "sync: false" value when you create it.
+services:
+  - type: web
+    name: ronpay-api
+    runtime: node
+    # Ohio = us-east-2, the same place as the Neon database, so every query is fast.
+    region: ohio
+    plan: free
+    # Installs (also creates the database client), then applies new database migrations.
+    buildCommand: npm ci --include=dev && npx prisma migrate deploy
+    startCommand: npm start
+    healthCheckPath: /health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: NODE_VERSION
+        value: "24"
+      # Neon links (pooled for the app, direct for migrations): copy them from api/.env.
+      - key: DATABASE_URL
+        sync: false
+      - key: DIRECT_URL
+        sync: false
+      # Login signing keys: Render makes new random ones.
+      - key: JWT_ACCESS_SECRET
+        generateValue: true
+      - key: JWT_REFRESH_SECRET
+        generateValue: true
+      # Must be the SAME as api/.env (it locks the admin authenticator secrets in the shared database).
+      - key: APP_SECRET_KEY
+        sync: false
+      # The website and admin panel addresses, comma-separated (e.g. https://ronpay-web.onrender.com).
+      - key: CORS_ORIGINS
+        sync: false
+      # Shared with the website and admin services (same value there): passes on visitors' addresses.
+      - key: PROXY_KEY
+        generateValue: true
+      # The website address, used in invite and package links.
+      - key: SITE_URL
+        sync: false
+      # "console" until the Brevo key arrives; then "brevo" + BREVO_API_KEY + EMAIL_FROM.
+      - key: EMAIL_PROVIDER
+        value: console
+      - key: BREVO_API_KEY
+        sync: false
+      - key: EMAIL_FROM
+        sync: false
