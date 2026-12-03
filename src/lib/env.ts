@@ -1,0 +1,34 @@
+import { z } from 'zod';
+
+/** Settings from api/.env, checked once at start. Secrets are never logged (CLAUDE.md §6). */
+const schema = z.object({
+  NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
+  PORT: z.coerce.number().default(4000),
+  DATABASE_URL: z.string().url(),
+  DIRECT_URL: z.string().url().optional(),
+  JWT_ACCESS_SECRET: z.string().min(32, 'Run: npm run secrets'),
+  JWT_REFRESH_SECRET: z.string().min(32, 'Run: npm run secrets'),
+  /** Encrypts the admins' authenticator secrets (32 bytes as 64 hex characters). */
+  APP_SECRET_KEY: z.string().regex(/^[0-9a-f]{64}$/i, 'Run: npm run secrets'),
+  /** Websites allowed to call the API with cookies (comma separated). */
+  CORS_ORIGINS: z.string().default('http://localhost:3001,http://localhost:3002,http://localhost:8081'),
+  /** Where the member website runs; used in invite and package links. */
+  SITE_URL: z.string().default('http://localhost:3002'),
+  EMAIL_PROVIDER: z.enum(['console', 'brevo', 'resend']).default('console'),
+  BREVO_API_KEY: z.string().optional(),
+  RESEND_API_KEY: z.string().optional(),
+  EMAIL_FROM: z.string().default('RoomPay <no-reply@example.com>'),
+  R2_ACCOUNT_ID: z.string().optional(),
+  R2_ACCESS_KEY_ID: z.string().optional(),
+  R2_SECRET_ACCESS_KEY: z.string().optional(),
+  R2_BUCKET: z.string().optional(),
+  R2_PUBLIC_URL: z.string().optional(),
+  /** Longest a money transaction may take (ms). Keep the default when the API runs next to the
+   *  database; raise it only for development far from Neon (each query is a long round trip). */
+  DB_TX_TIMEOUT_MS: z.coerce.number().int().min(5_000).max(120_000).default(20_000),
+});
+
+export const env = schema.parse(process.env);
+export const isProd = env.NODE_ENV === 'production';
+/** Test-mode helpers (codes shown on screen, "act as admin") exist only outside production. */
+export const devTools = !isProd;

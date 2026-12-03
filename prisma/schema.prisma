@@ -1,0 +1,462 @@
+// RoomPay database (CLAUDE.md §4–§5). Lives in api/prisma: run Prisma commands inside api/.
+// Money is always BigInt in units of $0.0001 ($0.05 = 500, $10 = 100000).
+// Percents are Int in hundredths of a percent (90% = 9000, 5% = 500, 2.5% = 250).
+// A member's balance is never stored: it is the sum of their rows in `transactions`.
+
+generator client {
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum Tier {
+  bronze
+  silver
+  gold
+  platinum
+  diamond
+  royal
+}
+
+enum TxType {
+  DEPOSIT
+  PACKAGE_PURCHASE
+  REFERRAL_REWARD
+  PACKAGE_LINK_REWARD
+  DAILY_REWARD
+  WITHDRAWAL
+  WITHDRAWAL_REVERSAL
+  ADMIN_ADJUSTMENT
+  REFUND
+}
+
+enum DepositStatus {
+  PENDING
+  APPROVED
+  REJECTED
+}
+
+enum WithdrawalStatus {
+  PENDING
+  APPROVED
+  PAID
+  REJECTED
+}
+
+enum CodePurpose {
+  CONFIRM_EMAIL
+  RESET_PASSWORD
+}
+
+enum MissedDayRule {
+  LOSE
+  CLAIM_UNTIL_WEEK_END
+}
+
+enum AccountKind {
+  MOBILE
+  BANK
+}
+
+enum AdminRole {
+  OWNER
+  STAFF
+}
+
+// ---------- Members ----------
+
+model Member {
+  id               String    @id @default(cuid())
+  email            String    @unique
+  passwordHash     String
+  name             String
+  nickname         String?
+  useNickname      Boolean   @default(false)
+  pushEnabled      Boolean   @default(true)
+  /// 6 characters without look-alikes (§4.5.1). Never changes.
+  inviteCode       String    @unique
+  /// Set once at sign-up, never changed (§4.1).
+  inviterId        String?
+  inviter          Member?   @relation("Invites", fields: [inviterId], references: [id])
+  invited          Member[]  @relation("Invites")
+  /// The package link the member signed up through, if any (§4.5.2).
+  signupLinkId     String?
+  emailConfirmedAt DateTime?
+  /// argon2 hash of the 4-digit transaction PIN. The PIN itself is never stored.
+  pinHash          String?
+  pinTries         Int       @default(0)
+  pinLockedUntil   DateTime?
+  withdrawMethod   String?
+  /// Full number, needed to pay out. Shown masked everywhere except the admin payout screen.
+  withdrawNumber   String?
+  /// Set by the first package purchase (in the same transaction); the invite reward is paid only then (§4.5.1).
+  firstPurchaseAt  DateTime?
+  /// Suspended members can't log in or move money (admin, with a reason in the audit log).
+  suspended        Boolean   @default(false)
+  flagged          Boolean   @default(false)
+  flagReason       String?
+  /// App or browser install ids seen on this account (self-invite checks, §4.1).
+  deviceIds        String[]  @default([])
+  pushTokens       String[]  @default([])
+  createdAt        DateTime  @default(now())
+
+  sessions      Session[]
+  codes         EmailCode[]
+  transactions  Transaction[]  @relation("Owner")
+  causedTx      Transaction[]  @relation("Source")
+  deposits      Deposit[]
+  withdrawals   Withdrawal[]
+  packages      Package[]
+  dailyClaims   DailyClaim[]
+  notifications Notification[]
+  reports       Report[]
+
+  @@index([inviterId, createdAt])
+  @@map("members")
+}
+
+/// A logged-in device. The refresh token (30 days, rotated) is stored only as a hash.
+model Session {
+  id         String    @id @default(cuid())
+  memberId   String
+  member     Member    @relation(fields: [memberId], references: [id], onDelete: Cascade)
+  tokenHash  String    @unique
+  expiresAt  DateTime
+  revokedAt  DateTime?
+  userAgent  String?
+  createdAt  DateTime  @default(now())
+  lastUsedAt DateTime  @default(now())
+
+  @@index([memberId])
+  @@map("sessions")
+}
+
+/// 6-digit email codes (§4.1): valid 15 minutes, cancelled after 5 wrong tries. Stored as a hash.
+model EmailCode {
+  id        String      @id @default(cuid())
+  memberId  String
+  member    Member      @relation(fields: [memberId], references: [id], onDelete: Cascade)
+  purpose   CodePurpose
+  codeHash  String
+  expiresAt DateTime
+  tries     Int         @default(0)
+  usedAt    DateTime?
+  createdAt DateTime    @default(now())
+
+  @@index([memberId, purpose, createdAt])
+  @@map("email_codes")
+}
+
+// ---------- Money ----------
+
+/// The ledger (§4.2). One row per money change; a balance is the sum of a member's rows.
+model Transaction {
+  id             String   @id @default(cuid())
+  memberId       String
+  member         Member   @relation("Owner", fields: [memberId], references: [id])
+  type           TxType
+  /// Signed: money in > 0, money out < 0.
+  amount         BigInt
+  /// The member whose action caused this row (the buyer, for rewards).
+  sourceMemberId String?
+  sourceMember   Member?  @relation("Source", fields: [sourceMemberId], references: [id])
+  depositId      String?  @unique
+  withdrawalId   String?
+  packageId      String?
+  tier           Tier?
+  /// Daily rewards: 1–7 within the week.
+  day            Int?
+  /// Admin adjustments and refunds: the required reason.
+  reason         String?
+  adminId        String?
+  createdAt      DateTime @default(now())
+
+  @@index([memberId, createdAt])
+  @@index([type, createdAt])
+  @@index([withdrawalId])
+  @@map("transactions")
+}
+
+model Deposit {
+  id           String        @id @default(cuid())
+  memberId     String
+  member       Member        @relation(fields: [memberId], references: [id])
+  /// e.g. "mobile:zaad" or "bank:salaam".
+  methodKey    String
+  methodName   String
+  amount       BigInt
+  payer        String
+  payerAccount String?
+  reference    String
+  status       DepositStatus @default(PENDING)
+  rejectReason String?
+  reviewedBy   String?
+  reviewedAt   DateTime?
+  createdAt    DateTime      @default(now())
+
+  /// The same payment can never be credited twice (§4.3).
+  @@unique([methodKey, reference])
+  @@index([status, createdAt])
+  @@index([memberId, createdAt])
+  @@map("deposits")
+}
+
+model Withdrawal {
+  id           String           @id @default(cuid())
+  memberId     String
+  member       Member           @relation(fields: [memberId], references: [id])
+  method       String
+  number       String
+  /// Full amount, locked from the wallet when requested.
+  amount       BigInt
+  /// Commission kept (§4.7); the member receives amount − fee.
+  fee          BigInt
+  status       WithdrawalStatus @default(PENDING)
+  payoutRef    String?
+  rejectReason String?
+  reviewedBy   String?
+  approvedAt   DateTime?
+  paidAt       DateTime?
+  rejectedAt   DateTime?
+  createdAt    DateTime         @default(now())
+
+  @@index([status, createdAt])
+  @@index([memberId, createdAt])
+  @@map("withdrawals")
+}
+
+// ---------- Packages and package links ----------
+
+/// The admin-editable catalog (§4.4).
+model PackageTier {
+  tier      Tier    @id
+  name      String
+  price     BigInt
+  visible   Boolean @default(true)
+  sortOrder Int
+
+  @@map("package_tiers")
+}
+
+/// A package a member owns. Each one is also a package link with N slots (§4.5.2).
+model Package {
+  id         String    @id @default(cuid())
+  memberId   String
+  member     Member    @relation(fields: [memberId], references: [id])
+  tier       Tier
+  price      BigInt
+  /// The link code in …/p/<code>.
+  code       String    @unique
+  /// The package link this one was bought through (uses one of its slots). Null = RoomPay code.
+  viaId      String?
+  via        Package?  @relation("Slots", fields: [viaId], references: [id])
+  /// The purchases that used this package's slots.
+  sales      Package[] @relation("Slots")
+  boughtAt   DateTime  @default(now())
+
+  @@index([memberId, tier, boughtAt])
+  @@index([viaId])
+  @@map("packages")
+}
+
+/// Invite and package-link rewards held while the earner is flagged (§4.10). Released into the
+/// ledger when an admin clears the flag, or cancelled.
+model HeldReward {
+  id             String    @id @default(cuid())
+  memberId       String
+  type           TxType
+  amount         BigInt
+  sourceMemberId String?
+  packageId      String?
+  tier           Tier?
+  releasedAt     DateTime?
+  cancelledAt    DateTime?
+  createdAt      DateTime  @default(now())
+
+  @@index([memberId, releasedAt])
+  @@map("held_rewards")
+}
+
+// ---------- Daily reward ----------
+
+/// The weekly total the admin sets (§4.6). The latest week at or before today applies.
+model WeeklyReward {
+  /// Monday of the week (Somalia time), as a date.
+  weekStart   DateTime @id @db.Date
+  weeklyTotal BigInt
+  createdAt   DateTime @default(now())
+
+  @@map("weekly_rewards")
+}
+
+model DailyClaim {
+  id       String   @id @default(cuid())
+  memberId String
+  member   Member   @relation(fields: [memberId], references: [id])
+  /// The calendar day (Somalia time) the reward is for.
+  day      DateTime @db.Date
+  amount   BigInt
+  createdAt DateTime @default(now())
+
+  /// One claim per member per day (§4.6).
+  @@unique([memberId, day])
+  @@map("daily_claims")
+}
+
+// ---------- Settings and content ----------
+
+/// One row (id = 1) with every admin-editable setting.
+model Settings {
+  id                      Int           @id @default(1)
+  inviteReward            BigInt        @default(500)
+  packageLinkRewardBp     Int           @default(9000)
+  packageLinkSlots        Int           @default(5)
+  housePurchaseCode       String        @default("RPAY23")
+  withdrawMinimum         BigInt        @default(100000)
+  withdrawDailyLimit      BigInt        @default(2000000)
+  withdrawFeeBp           Int           @default(500)
+  newAccountHoldDays      Int           @default(0)
+  missedDayRule           MissedDayRule @default(LOSE)
+  depositNote             String        @default("Deposits are confirmed in less than 30 minutes after our team checks your payment.")
+  withdrawNote            String        @default("Withdrawals are reviewed and sent within 24 hours. You’ll get a notification with the reference.")
+  supportWhatsApp         String        @default("252630000000")
+  whatsappGroupUrl        String        @default("")
+  /// { facebook, tiktok, instagram, youtube, x, telegram }: empty = hidden.
+  social                  Json          @default("{}")
+  leaderboardPeriods      String[]      @default(["today", "week", "month", "all"])
+  leaderboardSize         Int           @default(20)
+  leaderboardHideFlagged  Boolean       @default(true)
+  leaderboardEnabled      Boolean       @default(true)
+  dailyEnabled            Boolean       @default(true)
+  /// Admin panel: log out after this many idle minutes.
+  sessionTimeoutMinutes   Int           @default(30)
+  updatedAt               DateTime      @updatedAt
+
+  @@map("settings")
+}
+
+/// Where members send deposits (§4.3).
+model DepositAccount {
+  id            String      @id @default(cuid())
+  kind          AccountKind
+  /// "zaad", "evc", "salaam", …
+  key           String      @unique
+  name          String
+  short         String      @default("")
+  merchant      String      @default("")
+  merchantName  String      @default("")
+  accountName   String      @default("")
+  accountNumber String      @default("")
+  branch        String      @default("")
+  active        Boolean     @default(true)
+  sortOrder     Int         @default(0)
+
+  @@map("deposit_accounts")
+}
+
+model Poster {
+  id        String   @id @default(cuid())
+  title     String
+  imageUrl  String
+  link      String?
+  active    Boolean  @default(true)
+  sortOrder Int      @default(0)
+  createdAt DateTime @default(now())
+
+  @@map("posters")
+}
+
+model Notification {
+  id        String    @id @default(cuid())
+  memberId  String
+  member    Member    @relation(fields: [memberId], references: [id], onDelete: Cascade)
+  kind      String
+  values    Json      @default("{}")
+  amount    BigInt?
+  tier      Tier?
+  readAt    DateTime?
+  createdAt DateTime  @default(now())
+
+  @@index([memberId, createdAt])
+  @@map("notifications")
+}
+
+/// "Report a payment problem" (admin Support page).
+model Report {
+  id        String   @id @default(cuid())
+  memberId  String
+  member    Member   @relation(fields: [memberId], references: [id])
+  kind      String
+  reference String?
+  message   String
+  resolved  Boolean  @default(false)
+  createdAt DateTime @default(now())
+
+  @@map("reports")
+}
+
+/// Money endpoints run at most once per Idempotency-Key (§5). The first answer is replayed.
+model IdempotencyKey {
+  memberId   String
+  key        String
+  route      String
+  /// Stored JSON answer (status + body) once the request finished.
+  status     Int?
+  response   Json?
+  createdAt  DateTime @default(now())
+
+  @@id([memberId, key])
+  @@map("idempotency_keys")
+}
+
+// ---------- Admin ----------
+
+model Admin {
+  id           String    @id @default(cuid())
+  email        String    @unique
+  passwordHash String
+  name         String
+  role         AdminRole @default(STAFF)
+  /// Authenticator-app secret, encrypted (AES-GCM) with APP_SECRET_KEY.
+  totpSecret   String?
+  active       Boolean   @default(true)
+  lastLoginAt  DateTime?
+  createdAt    DateTime  @default(now())
+
+  @@map("admins")
+}
+
+/// Announcements the admin sent (§4.9): to all members, one package group or one member.
+model Broadcast {
+  id        String   @id @default(cuid())
+  adminId   String
+  title     String
+  body      String
+  audience  String
+  reach     Int
+  channels  String[]
+  createdAt DateTime @default(now())
+
+  @@index([createdAt])
+  @@map("broadcasts")
+}
+
+/// Every admin action (§4.10): who, what, when, before/after.
+model AuditLog {
+  id        String   @id @default(cuid())
+  adminId   String
+  action    String
+  entity    String
+  entityId  String?
+  before    Json?
+  after     Json?
+  reason    String?
+  createdAt DateTime @default(now())
+
+  @@index([createdAt])
+  @@index([entity, entityId])
+  @@map("audit_log")
+}

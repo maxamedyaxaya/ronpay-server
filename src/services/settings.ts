@@ -1,0 +1,57 @@
+import type { Tier } from '../generated/prisma/client.ts';
+import { prisma, type Tx } from '../lib/prisma.ts';
+
+type Db = Tx | typeof prisma;
+
+const SOCIAL = ['facebook', 'tiktok', 'instagram', 'youtube', 'x', 'telegram'] as const;
+
+/** The admin settings row (id = 1), created with defaults on first use. */
+export async function loadSettings(db: Db = prisma) {
+  // A plain read; the row is created only the very first time (a write on every read costs round trips).
+  const s = (await db.settings.findUnique({ where: { id: 1 } })) ?? (await db.settings.upsert({ where: { id: 1 }, update: {}, create: { id: 1 } }));
+  const social = (s.social ?? {}) as Record<string, string>;
+  return {
+    ...s,
+    /** 90 for 90% (stored as 9000 hundredths). */
+    packageLinkRewardPercent: s.packageLinkRewardBp / 100,
+    withdrawFeePercent: s.withdrawFeeBp / 100,
+    socialLinks: Object.fromEntries(SOCIAL.map((k) => [k, social[k] ?? ''])) as Record<(typeof SOCIAL)[number], string>,
+  };
+}
+export type LoadedSettings = Awaited<ReturnType<typeof loadSettings>>;
+
+export async function priceOf(db: Db, tier: Tier) {
+  const t = await db.packageTier.findUnique({ where: { tier } });
+  return t;
+}
+
+/** Everything the apps need to draw their screens (GET /config). Public: no member data. */
+export async function getConfig() {
+  const [s, tiers, accounts] = await Promise.all([
+    loadSettings(),
+    prisma.packageTier.findMany({ where: { visible: true }, orderBy: { sortOrder: 'asc' } }),
+    prisma.depositAccount.findMany({ where: { active: true }, orderBy: { sortOrder: 'asc' } }),
+  ]);
+  return {
+    settings: {
+      packageLinkRewardPercent: s.packageLinkRewardPercent,
+      packageLinkSlots: s.packageLinkSlots,
+      inviteReward: s.inviteReward,
+      supportWhatsApp: s.supportWhatsApp,
+      whatsappGroupUrl: s.whatsappGroupUrl,
+      social: s.socialLinks,
+    },
+    catalog: tiers.map((t) => ({ tier: t.tier, price: t.price })),
+    depositAccounts: {
+      mobile: accounts
+        .filter((a) => a.kind === 'MOBILE')
+        .map((a) => ({ key: a.key, name: a.name, merchant: a.merchant, merchantName: a.merchantName })),
+      banks: accounts
+        .filter((a) => a.kind === 'BANK')
+        .map((a) => ({ key: a.key, name: a.name, short: a.short, accountName: a.accountName, accountNumber: a.accountNumber, branch: a.branch })),
+    },
+    withdraw: { minimum: s.withdrawMinimum, dailyLimit: s.withdrawDailyLimit, feePercent: s.withdrawFeePercent },
+    notes: { deposit: s.depositNote, withdraw: s.withdrawNote },
+    leaderboardPeriods: s.leaderboardPeriods,
+  };
+}
