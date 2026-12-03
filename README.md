@@ -23,9 +23,8 @@ Put `ADMIN_EMAIL` and `ADMIN_PASSWORD` (at least 12 characters) in `.env`, then:
 npm run admin:create
 ```
 
-On the first admin login you scan a QR code with an authenticator app (Google Authenticator,
-Microsoft Authenticator…). After that, delete `ADMIN_PASSWORD` from `.env`.
-Running `admin:create` again resets the password and the authenticator.
+Log in to the admin panel with that email and password (no authenticator app). After the first
+login, delete `ADMIN_PASSWORD` from `.env`. Running `admin:create` again resets the password.
 
 ## Every day
 

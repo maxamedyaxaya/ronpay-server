@@ -7,10 +7,10 @@ import { MAX_POSTER_BYTES, savePoster } from '../lib/storage.ts';
 import { loginLimit } from '../middleware/limits.ts';
 import { body, query } from '../middleware/validate.ts';
 import * as admin from '../services/admin.ts';
-import { adminLogin, adminVerify, issueAdminToken, verifyAdmin } from '../services/admin-auth.ts';
+import { adminLogin, issueAdminToken, verifyAdmin } from '../services/admin-auth.ts';
 
 /**
- * Admin API (CLAUDE.md §2.2, §4.10): under /admin, its own login with 2FA, and every change
+ * Admin API (CLAUDE.md §2.2, §4.10): under /admin, its own login (email + password), and every change
  * written to the audit log (inside the services). Each answer sends a fresh token in
  * `X-Admin-Token`, so the idle timeout counts from the admin's last action.
  */
@@ -23,11 +23,6 @@ const reason = z.string().max(500).default('');
 adminRoutes.post('/admin/login', loginLimit, async (req, res) => {
   const b = body(req, z.object({ email: z.string().trim().max(200), password: z.string().max(128) }));
   res.json(await adminLogin(b.email, b.password));
-});
-
-adminRoutes.post('/admin/login/verify', loginLimit, async (req, res) => {
-  const b = body(req, z.object({ stepToken: z.string().max(2000), code: z.string().trim().regex(/^\d{6}$/, 'Enter the 6-digit code') }));
-  res.json(await adminVerify(b.stepToken, b.code));
 });
 
 const requireAdmin: RequestHandler = async (req, res, next) => {

@@ -420,7 +420,7 @@ model Admin {
   passwordHash String
   name         String
   role         AdminRole @default(STAFF)
-  /// Authenticator-app secret, encrypted (AES-GCM) with APP_SECRET_KEY.
+  /// Not used: the admin login is email + password only (Dec 2026). Kept so old rows still load.
   totpSecret   String?
   active       Boolean   @default(true)
   lastLoginAt  DateTime?

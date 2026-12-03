@@ -1,11 +1,10 @@
-import { generate } from 'otplib';
 import { afterAll, beforeEach, describe, expect, it } from 'vitest';
 
 import { hashSecret } from '../src/lib/hash.ts';
 import { balance, call, fund, key, prisma, resetDb, signUp } from './helpers.ts';
 
 /**
- * Admin API (CLAUDE.md §4.10): 2-step login with an authenticator app, and every admin change
+ * Admin API (CLAUDE.md §4.10): email + password login, and every admin change
  * written to the audit log in the same transaction. Test values only.
  */
 const $ = (dollars: number) => BigInt(Math.round(dollars * 10_000));
@@ -15,36 +14,32 @@ const PASSWORD = 'Admin-test-pass-123';
 beforeEach(resetDb);
 afterAll(() => prisma.$disconnect());
 
-/** A test admin, logged in the real way: password, then a code from the "authenticator". */
+/** A test admin, logged in the real way (email + password). */
 async function adminLogin() {
   await prisma.admin.create({ data: { email: 'owner@roonpay.example', name: 'Owner Test', role: 'OWNER', passwordHash: await hashSecret(PASSWORD) } });
-  const step = await call('post', '/admin/login', { email: 'owner@roonpay.example', password: PASSWORD });
-  expect(step.status).toBe(200);
-  // First login: the API hands out the authenticator secret to scan.
-  const secret: string = step.body.setup.secret;
-  const done = await call('post', '/admin/login/verify', { stepToken: step.body.stepToken, code: await generate({ secret }) });
+  const done = await call('post', '/admin/login', { email: 'owner@roonpay.example', password: PASSWORD });
   expect(done.status).toBe(200);
-  return { token: done.body.token as string, secret };
+  return { token: done.body.token as string };
 }
 
 describe('admin login (§4.10)', () => {
-  it('needs the password and a valid authenticator code', async () => {
+  it('needs the right password, and closes admin pages to everyone else', async () => {
     await prisma.admin.create({ data: { email: 'owner@roonpay.example', name: 'Owner Test', role: 'OWNER', passwordHash: await hashSecret(PASSWORD) } });
-    expect((await call('post', '/admin/login', { email: 'owner@roonpay.example', password: 'wrong-password' })).body.error.code).toBe('BAD_LOGIN');
-    const step = await call('post', '/admin/login', { email: 'owner@roonpay.example', password: PASSWORD });
-    expect((await call('post', '/admin/login/verify', { stepToken: step.body.stepToken, code: '000000' })).body.error.code).toBe('BAD_CODE');
+    const wrong = await call('post', '/admin/login', { email: 'owner@roonpay.example', password: 'wrong-password' });
+    expect(wrong.body.error.code).toBe('BAD_LOGIN');
+    expect(wrong.body.token).toBeUndefined();
     // Without logging in, admin pages are closed.
     expect((await call('get', '/admin/dashboard')).status).toBe(401);
+    const ok = await call('post', '/admin/login', { email: 'OWNER@roonpay.example', password: PASSWORD });
+    expect((await call('get', '/admin/dashboard', undefined, { token: ok.body.token })).status).toBe(200);
   });
 
-  it('keeps the authenticator after the first login and refuses member tokens', async () => {
-    const { token, secret } = await adminLogin();
-    expect((await call('get', '/admin/dashboard', undefined, { token })).status).toBe(200);
-    const again = await call('post', '/admin/login', { email: 'owner@roonpay.example', password: PASSWORD });
-    expect(again.body.setup).toBeUndefined();
-    expect((await call('post', '/admin/login/verify', { stepToken: again.body.stepToken, code: await generate({ secret }) })).status).toBe(200);
+  it('refuses member tokens and switched-off admins', async () => {
+    const { token } = await adminLogin();
     const member = await signUp('Asha Test');
     expect((await call('get', '/admin/dashboard', undefined, { token: member.token })).status).toBe(401);
+    await prisma.admin.updateMany({ data: { active: false } });
+    expect((await call('get', '/admin/dashboard', undefined, { token })).status).toBe(401);
   }, LONG);
 });
 

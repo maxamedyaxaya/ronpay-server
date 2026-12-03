@@ -4,8 +4,7 @@ import { prisma } from './lib/prisma.ts';
 /**
  * npm run admin:create — makes (or resets) the owner's admin account from ADMIN_EMAIL,
  * ADMIN_NAME and ADMIN_PASSWORD in api/.env. The password is never printed. After the first
- * login (which sets up the authenticator app), remove ADMIN_PASSWORD from .env.
- * Resetting also clears the authenticator, so the owner scans a new QR code on next login.
+ * login, remove ADMIN_PASSWORD from .env. Running it again resets the password.
  */
 const email = process.env.ADMIN_EMAIL?.trim().toLowerCase();
 const name = process.env.ADMIN_NAME?.trim() || 'Owner';
@@ -20,5 +19,5 @@ await prisma.admin.upsert({
   update: { passwordHash, name, totpSecret: null, active: true, role: 'OWNER' },
   create: { email, passwordHash, name, role: 'OWNER' },
 });
-console.log(`Admin account ready for ${email}. Log in to the admin panel and scan the QR code with an authenticator app.`);
+console.log(`Admin account ready for ${email}. Log in to the admin panel with this email and password.`);
 await prisma.$disconnect();
