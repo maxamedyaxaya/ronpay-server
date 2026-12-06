@@ -57,7 +57,7 @@ export async function findFreeLink(db: Db, buyerId: string, typed: string, tier:
   for (const pkg of candidates) {
     if (lock) await lockPackage(db, pkg.id);
     const used = await usedSlots(db, pkg.id);
-    if (used < s.packageLinkSlots) return { house: false, owner, pkg, slotsLeft: s.packageLinkSlots - used };
+    if (used < pkg.slots) return { house: false, owner, pkg, slotsLeft: pkg.slots - used };
   }
   throw new ApiError('NO_FREE_SLOTS', 'This member has no package of this tier with free slots', { name: firstName(owner.name) });
 }
@@ -70,26 +70,25 @@ export async function findExactLink(db: Db, buyerId: string, linkCode: string, t
   if (await isSelf(db, buyerId, owner)) throw new ApiError('SELF_INVITE', 'This is your own package link');
   if (pkg.tier !== tier) throw new ApiError('INVALID_INPUT', 'This link is for another package');
   if (lock) await lockPackage(db, pkg.id);
-  const s = await loadSettings(db);
   const used = await usedSlots(db, pkg.id);
-  if (used >= s.packageLinkSlots) throw new ApiError('NO_FREE_SLOTS', 'This package link has no free slots', { name: firstName(owner.name) });
-  return { house: false, owner, pkg, slotsLeft: s.packageLinkSlots - used };
+  if (used >= pkg.slots) throw new ApiError('NO_FREE_SLOTS', 'This package link has no free slots', { name: firstName(owner.name) });
+  return { house: false, owner, pkg, slotsLeft: pkg.slots - used };
 }
 
 /** A package link as anyone who opens it sees it (website /p/<code>). No login needed. */
 export async function getPackageLink(code: string) {
   const found = await linkByCode(code);
   if (!found) throw new ApiError('NOT_FOUND', 'This package link does not exist');
-  const [s, tier, used] = await Promise.all([loadSettings(), prisma.packageTier.findUnique({ where: { tier: found.tier } }), usedSlots(prisma, found.id)]);
+  const [tier, used] = await Promise.all([prisma.packageTier.findUnique({ where: { tier: found.tier } }), usedSlots(prisma, found.id)]);
   return {
     code: found.code,
     tier: found.tier,
     price: tier?.price ?? found.price,
     owner: { name: found.member.name, initials: initialsOf(found.member.name) },
     ownerInviteCode: found.member.inviteCode,
-    slotsLeft: Math.max(0, s.packageLinkSlots - used),
-    slots: s.packageLinkSlots,
-    rewardPercent: s.packageLinkRewardPercent,
+    slotsLeft: Math.max(0, found.slots - used),
+    slots: found.slots,
+    rewardPercent: found.rewardBp / 100,
   };
 }
 
@@ -106,6 +105,8 @@ export async function ownedPackages(memberId: string, id?: string) {
     price: p.price,
     boughtAt: p.boughtAt.toISOString(),
     url: linkUrl(p.code),
+    slots: p.slots,
+    rewardPercent: p.rewardBp / 100,
     buyers: p.sales.map((s) => ({ name: s.member.name, initials: initialsOf(s.member.name), at: s.boughtAt.toISOString() })),
   }));
 }

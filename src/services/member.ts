@@ -60,9 +60,9 @@ export async function updateProfile(memberId: string, u: ProfileUpdate) {
 /** Where withdrawals are sent. Needs the PIN, and the member is told (security alert). */
 export async function setWithdrawNumber(memberId: string, method: string, number: string, pin: string) {
   await checkPin(memberId, pin);
-  const account = await prisma.depositAccount.findUnique({ where: { key: method } });
+  const account = await prisma.withdrawMethod.findUnique({ where: { key: method } });
   const digits = number.replace(/\D/g, '');
-  if (!account || account.kind !== 'MOBILE' || digits.length < 7 || digits.length > 15) throw new ApiError('INVALID_INPUT', 'Enter a valid number');
+  if (!account || !account.active || digits.length < 7 || digits.length > 15) throw new ApiError('INVALID_INPUT', 'Enter a valid number');
   await prisma.$transaction(async (tx) => {
     await tx.member.update({ where: { id: memberId }, data: { withdrawMethod: account.name, withdrawNumber: number.trim().replace(/\s+/g, ' ') } });
     await notify(tx, memberId, 'withdrawNumberChanged', { method: account.name, number: maskNumber(digits) });
@@ -126,8 +126,9 @@ export async function team(memberId: string) {
     _sum: { amount: true },
   });
   const rewardOf = new Map(rewards.map((r) => [r.sourceMemberId, r._sum.amount ?? 0n]));
-  const lb = await leaderboard(memberId, 'month');
   const s = await loadSettings();
+  // No rank while the admin has the leaderboard switched off.
+  const lb = s.leaderboardEnabled ? await leaderboard(memberId, 'month', false) : null;
   return {
     members: invited.map((i) => ({
       id: i.id,
@@ -137,7 +138,7 @@ export async function team(memberId: string) {
       joinedAt: i.createdAt.toISOString(),
       reward: rewardOf.get(i.id) ?? 0n,
     })),
-    rank: { rank: lb.me.rank, toTop: lb.me.toTop, top: s.leaderboardSize },
+    rank: lb ? { rank: lb.me.rank, toTop: lb.me.toTop, top: s.leaderboardSize } : null,
   };
 }
 
@@ -150,9 +151,9 @@ type Row = { id: string; invites: bigint };
  * Ranks members by how many people joined with their link or code in the period, and shows the
  * invite rewards they earned in it. Flagged accounts are left out when the admin says so.
  */
-export async function leaderboard(memberId: string, period: Period) {
+export async function leaderboard(memberId: string, period: Period, check = true) {
   const s = await loadSettings();
-  if (!s.leaderboardPeriods.includes(period)) throw new ApiError('NOT_AVAILABLE', 'This leaderboard is not shown');
+  if (check && (!s.leaderboardEnabled || !s.leaderboardPeriods.includes(period))) throw new ApiError('NOT_AVAILABLE', 'This leaderboard is not shown');
   const since = periodStart(period) ?? new Date(0);
   const hide = s.leaderboardHideFlagged;
   const rows = await prisma.$queryRaw<Row[]>`

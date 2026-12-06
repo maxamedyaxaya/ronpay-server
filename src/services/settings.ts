@@ -13,8 +13,6 @@ export async function loadSettings(db: Db = prisma) {
   const social = (s.social ?? {}) as Record<string, string>;
   return {
     ...s,
-    /** 90 for 90% (stored as 9000 hundredths). */
-    packageLinkRewardPercent: s.packageLinkRewardBp / 100,
     withdrawFeePercent: s.withdrawFeeBp / 100,
     socialLinks: Object.fromEntries(SOCIAL.map((k) => [k, social[k] ?? ''])) as Record<(typeof SOCIAL)[number], string>,
   };
@@ -28,21 +26,21 @@ export async function priceOf(db: Db, tier: Tier) {
 
 /** Everything the apps need to draw their screens (GET /config). Public: no member data. */
 export async function getConfig() {
-  const [s, tiers, accounts] = await Promise.all([
+  const [s, tiers, accounts, payout] = await Promise.all([
     loadSettings(),
     prisma.packageTier.findMany({ where: { visible: true }, orderBy: { sortOrder: 'asc' } }),
     prisma.depositAccount.findMany({ where: { active: true }, orderBy: { sortOrder: 'asc' } }),
+    prisma.withdrawMethod.findMany({ where: { active: true }, orderBy: { sortOrder: 'asc' } }),
   ]);
   return {
     settings: {
-      packageLinkRewardPercent: s.packageLinkRewardPercent,
-      packageLinkSlots: s.packageLinkSlots,
       inviteReward: s.inviteReward,
       supportWhatsApp: s.supportWhatsApp,
       whatsappGroupUrl: s.whatsappGroupUrl,
       social: s.socialLinks,
     },
-    catalog: tiers.map((t) => ({ tier: t.tier, price: t.price })),
+    /** Each tier's link reward % and slots, for packages bought now (§4.5.2). */
+    catalog: tiers.map((t) => ({ tier: t.tier, price: t.price, rewardPercent: t.rewardBp / 100, slots: t.slots })),
     depositAccounts: {
       mobile: accounts
         .filter((a) => a.kind === 'MOBILE')
@@ -52,6 +50,11 @@ export async function getConfig() {
         .map((a) => ({ key: a.key, name: a.name, short: a.short, accountName: a.accountName, accountNumber: a.accountNumber, branch: a.branch })),
     },
     withdraw: { minimum: s.withdrawMinimum, dailyLimit: s.withdrawDailyLimit, feePercent: s.withdrawFeePercent },
+    /** Where members can be paid, set by the admin (§4.7). */
+    withdrawMethods: payout.map((m) => ({ key: m.key, name: m.name })),
+    deposit: { minimum: s.depositMinimum },
+    /** Admin switches: the apps hide these parts while they are off. */
+    features: { daily: s.dailyEnabled, leaderboard: s.leaderboardEnabled },
     notes: { deposit: s.depositNote, withdraw: s.withdrawNote },
     leaderboardPeriods: s.leaderboardPeriods,
     /** No email service yet: the apps explain how to get codes (CLAUDE.md §4.1). */

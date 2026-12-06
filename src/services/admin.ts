@@ -120,13 +120,12 @@ export type MemberFilter = 'all' | 'active' | 'flagged' | 'suspended' | 'noPacka
 const PAGE = 12;
 
 async function memberRows(where: Prisma.MemberWhereInput, skip = 0, take?: number) {
-  const s = await loadSettings();
   const list = await prisma.member.findMany({
     where,
     orderBy: { createdAt: 'desc' },
     skip,
     take,
-    include: { packages: { select: { id: true, tier: true, price: true, _count: { select: { sales: true } } } } },
+    include: { packages: { select: { id: true, tier: true, price: true, slots: true, _count: { select: { sales: true } } } } },
   });
   const bal = await balances(list.map((m) => m.id));
   return list.map((m) => ({
@@ -138,7 +137,7 @@ async function memberRows(where: Prisma.MemberWhereInput, skip = 0, take?: numbe
     inviteCode: m.inviteCode,
     topTier: [...m.packages].sort(byPriceDesc)[0]?.tier ?? null,
     slotsUsed: m.packages.reduce((n, p) => n + p._count.sales, 0),
-    slotsTotal: m.packages.length * s.packageLinkSlots,
+    slotsTotal: m.packages.reduce((n, p) => n + p.slots, 0),
     balance: bal.get(m.id) ?? 0n,
     joinedAt: iso(m.createdAt),
     status: m.suspended ? ('suspended' as const) : ('active' as const),
@@ -225,7 +224,7 @@ export async function getMember(id: string) {
     withdrawn: sum(withdrawals.filter((w) => w.status === 'PAID').map((w) => w.amount)),
     locked: sum(withdrawals.filter((w) => w.status === 'PENDING' || w.status === 'APPROVED').map((w) => w.amount)),
     withdrawMethod: m.withdrawMethod,
-    packages: m.packages.map((p) => ({ id: p.id, tier: p.tier, price: p.price, boughtAt: iso(p.boughtAt), used: p._count.sales, total: s.packageLinkSlots })),
+    packages: m.packages.map((p) => ({ id: p.id, tier: p.tier, price: p.price, boughtAt: iso(p.boughtAt), used: p._count.sales, total: p.slots })),
     team: invited.map((x) => ({
       id: x.id,
       name: x.name,
@@ -344,11 +343,10 @@ type TreeNode = {
 };
 
 export async function getTree() {
-  const s = await loadSettings();
   const all = await prisma.member.findMany({
     orderBy: { createdAt: 'asc' },
     take: 5000,
-    select: { id: true, name: true, inviteCode: true, inviterId: true, createdAt: true, flagged: true, flagReason: true, suspended: true, firstPurchaseAt: true, packages: { select: { tier: true, price: true } } },
+    select: { id: true, name: true, inviteCode: true, inviterId: true, createdAt: true, flagged: true, flagReason: true, suspended: true, firstPurchaseAt: true, packages: { select: { tier: true, price: true, slots: true } } },
   });
   type Row = (typeof all)[number];
   const kids = new Map<string, Row[]>();
@@ -360,7 +358,7 @@ export async function getTree() {
     code: m.inviteCode,
     topTier: [...m.packages].sort(byPriceDesc)[0]?.tier ?? null,
     paid: (kids.get(m.id) ?? []).filter((k) => k.firstPurchaseAt).length,
-    slots: m.packages.length * s.packageLinkSlots,
+    slots: m.packages.reduce((n, p) => n + p.slots, 0),
     joinedAt: iso(m.createdAt),
     flagged: m.flagged ? (m.flagReason ?? 'Flagged') : null,
     status: m.suspended ? 'suspended' : 'active',
@@ -409,20 +407,38 @@ export async function suspendChain(adminId: string, id: string, reason: string) 
 
 export async function listPackages() {
   const [tiers, owners] = await Promise.all([prisma.packageTier.findMany({ orderBy: { sortOrder: 'asc' } }), prisma.package.groupBy({ by: ['tier', 'memberId'] })]);
-  return tiers.map((t) => ({ tier: t.tier, name: t.name, price: t.price, visible: t.visible, owners: owners.filter((o) => o.tier === t.tier).length }));
+  return tiers.map((t) => ({
+    tier: t.tier,
+    name: t.name,
+    price: t.price,
+    visible: t.visible,
+    rewardPercent: t.rewardBp / 100,
+    slots: t.slots,
+    owners: owners.filter((o) => o.tier === t.tier).length,
+  }));
 }
 
-/** Changes apply to new purchases only; existing packages keep what was paid. */
-export async function updatePackage(adminId: string, tier: Tier, change: { name: string; priceText: string; visible: boolean }) {
+/**
+ * Changes apply to new purchases only: existing packages keep the price paid, and their link keeps
+ * the reward % and slots it was bought with (§4.5.2).
+ */
+export async function updatePackage(
+  adminId: string,
+  tier: Tier,
+  change: { name: string; priceText: string; visible: boolean; rewardPercent: number; slots: number },
+) {
   const price = parseUsd(change.priceText);
   if (!price) throw new ApiError('VALIDATION', 'Enter a price, for example 10.00');
   if (price % 100n !== 0n) throw new ApiError('VALIDATION', 'Prices are in whole cents.');
   if (change.name.trim().length < 2) throw new ApiError('VALIDATION', 'Enter a name.');
+  if (change.rewardPercent < 0 || change.rewardPercent > 100 || !twoDecimals(change.rewardPercent)) throw new ApiError('VALIDATION', 'The link reward must be 0–100%, with at most 2 decimals.');
+  if (!Number.isInteger(change.slots) || change.slots < 1 || change.slots > 50) throw new ApiError('VALIDATION', 'Slots must be a whole number from 1 to 50.');
   await prisma.$transaction(async (tx) => {
     const t = await tx.packageTier.findUnique({ where: { tier } });
     if (!t) throw new ApiError('NOT_FOUND', 'Package not found');
-    const show = (x: { name: string; price: bigint; visible: boolean }) => `${x.name} · ${formatUsd(x.price)} · ${x.visible ? 'shown' : 'hidden'}`;
-    const after = { name: change.name.trim(), price, visible: change.visible };
+    const show = (x: { name: string; price: bigint; visible: boolean; rewardBp: number; slots: number }) =>
+      `${x.name} · ${formatUsd(x.price)} · ${x.rewardBp / 100}% · ${x.slots} slots · ${x.visible ? 'shown' : 'hidden'}`;
+    const after = { name: change.name.trim(), price, visible: change.visible, rewardBp: Math.round(change.rewardPercent * 100), slots: change.slots };
     await tx.packageTier.update({ where: { tier }, data: after });
     await audit(tx, adminId, 'Changed package', TIER_NAMES[tier], show(t), show(after));
   });
@@ -430,7 +446,6 @@ export async function updatePackage(adminId: string, tier: Tier, change: { name:
 
 export async function listPurchases(q: string) {
   const needle = q.trim();
-  const s = await loadSettings();
   const rows = await prisma.package.findMany({
     where: needle ? { OR: [{ code: { contains: needle.toUpperCase() } }, { member: { name: { contains: needle, mode: 'insensitive' } } }] } : {},
     orderBy: { boughtAt: 'desc' },
@@ -451,7 +466,7 @@ export async function listPurchases(q: string) {
       tier: p.tier,
       price: p.price,
       at: iso(p.boughtAt),
-      linkOwner: via ? { ...mini(via.member), reward: paid?.amount ?? percentOf(p.price, s.packageLinkRewardPercent) } : null,
+      linkOwner: via ? { ...mini(via.member), reward: paid?.amount ?? percentOf(p.price, via.rewardBp / 100) } : null,
     };
   });
 }
@@ -527,6 +542,23 @@ export async function decideDeposit(adminId: string, id: string, decision: 'appr
     else await wallet.approveDeposit(tx, id, adminId);
     await audit(tx, adminId, why ? 'Rejected deposit' : 'Approved deposit', `${d.reference} · ${d.member.name} · ${formatUsd(d.amount)}`, 'PENDING', why ? 'REJECTED' : 'APPROVED', why, id);
   });
+}
+
+/** Approve or reject several at once (one reason for all when rejecting). All or none: each must still be PENDING. */
+export async function decideDeposits(adminId: string, ids: string[], decision: 'approve' | 'reject', reason = '') {
+  const why = decision === 'reject' ? reasonOk(reason) : null;
+  await prisma.$transaction(
+    async (tx) => {
+      for (const id of new Set(ids)) {
+        const d = await tx.deposit.findUnique({ where: { id }, include: { member: { select: { name: true } } } });
+        if (!d || d.status !== 'PENDING') throw new ApiError('ALREADY_DECIDED', 'One of these was already decided. Refresh and try again.');
+        if (why) await wallet.rejectDeposit(tx, id, adminId, why);
+        else await wallet.approveDeposit(tx, id, adminId);
+        await audit(tx, adminId, why ? 'Rejected deposit' : 'Approved deposit', `${d.reference} · ${d.member.name} · ${formatUsd(d.amount)}`, 'PENDING', why ? 'REJECTED' : 'APPROVED', why, id);
+      }
+    },
+    { timeout: 60_000 },
+  );
 }
 
 export async function listMethods() {
@@ -635,6 +667,67 @@ export async function rejectWithdrawal(adminId: string, id: string, reason: stri
   });
 }
 
+/** Reject several at once with one reason; each gets its full amount back. All or none. */
+export async function rejectWithdrawals(adminId: string, ids: string[], reason: string) {
+  const why = reasonOk(reason);
+  await prisma.$transaction(
+    async (tx) => {
+      for (const id of new Set(ids)) {
+        const w = await tx.withdrawal.findUnique({ where: { id }, include: { member: { select: { name: true } } } });
+        if (!w || (w.status !== 'PENDING' && w.status !== 'APPROVED')) throw new ApiError('ALREADY_DECIDED', 'One of these was already finished. Refresh and try again.');
+        await wallet.rejectWithdrawal(tx, id, adminId, why);
+        await audit(tx, adminId, 'Rejected withdrawal', `${w.member.name} · ${formatUsd(w.amount)}`, w.status, 'REJECTED', why, id);
+      }
+    },
+    { timeout: 60_000 },
+  );
+}
+
+// ---------- Withdraw methods (§4.7) ----------
+
+export async function listWithdrawMethods() {
+  const rows = await prisma.withdrawMethod.findMany({ orderBy: { sortOrder: 'asc' } });
+  return rows.map((m) => ({ id: m.id, name: m.name, enabled: m.active }));
+}
+
+/**
+ * Add or change a method. A rename also updates members who saved that method, so their
+ * withdrawals keep working; members on a method that is turned off must pick another one.
+ */
+export async function saveWithdrawMethod(adminId: string, m: { id: string; name: string; enabled: boolean }) {
+  const name = m.name.trim().replace(/\s+/g, ' ');
+  if (name.length < 2) throw new ApiError('VALIDATION', 'Enter the name.');
+  await prisma.$transaction(async (tx) => {
+    const clash = await tx.withdrawMethod.findFirst({ where: { name: { equals: name, mode: 'insensitive' }, ...(m.id ? { id: { not: m.id } } : {}) } });
+    if (clash) throw new ApiError('VALIDATION', 'A method with this name already exists.');
+    const existing = m.id ? await tx.withdrawMethod.findUnique({ where: { id: m.id } }) : null;
+    if (existing) {
+      await tx.withdrawMethod.update({ where: { id: existing.id }, data: { name, active: m.enabled } });
+      if (existing.name !== name) await tx.member.updateMany({ where: { withdrawMethod: existing.name }, data: { withdrawMethod: name } });
+      await audit(tx, adminId, 'Changed withdraw method', name, `${existing.name} · ${existing.active ? 'on' : 'off'}`, `${name} · ${m.enabled ? 'on' : 'off'}`, null, existing.id);
+    } else {
+      const base = name.toLowerCase().replace(/[^a-z0-9]+/g, '').slice(0, 20) || 'method';
+      const count = await tx.withdrawMethod.count();
+      const key = (await tx.withdrawMethod.findUnique({ where: { key: base } })) ? `${base}${count + 1}` : base;
+      const created = await tx.withdrawMethod.create({ data: { key, name, active: m.enabled, sortOrder: count } });
+      await audit(tx, adminId, 'Added withdraw method', name, null, `${name} · ${m.enabled ? 'on' : 'off'}`, null, created.id);
+    }
+  });
+}
+
+export async function moveWithdrawMethod(adminId: string, id: string, dir: -1 | 1) {
+  await prisma.$transaction(async (tx) => {
+    const rows = await tx.withdrawMethod.findMany({ orderBy: { sortOrder: 'asc' } });
+    const i = rows.findIndex((r) => r.id === id);
+    if (i < 0) throw new ApiError('NOT_FOUND', 'Method not found');
+    const j = i + dir;
+    if (j < 0 || j >= rows.length) return;
+    [rows[i], rows[j]] = [rows[j], rows[i]];
+    for (const [n, r] of rows.entries()) await tx.withdrawMethod.update({ where: { id: r.id }, data: { sortOrder: n } });
+    await audit(tx, adminId, 'Moved withdraw method', rows[j].name, String(i + 1), String(j + 1));
+  });
+}
+
 // ---------- Settings ----------
 
 export async function getSettings() {
@@ -643,9 +736,8 @@ export async function getSettings() {
   const [days, nextDays] = await Promise.all([weekAmounts(prisma, thisMonday), weekAmounts(prisma, addDays(thisMonday, 7))]);
   return {
     inviteReward: s.inviteReward,
-    packageLinkRewardPercent: s.packageLinkRewardPercent,
-    packageLinkSlots: s.packageLinkSlots,
     housePurchaseCode: s.housePurchaseCode,
+    depositMinimum: s.depositMinimum,
     withdraw: { minimum: s.withdrawMinimum, dailyLimit: s.withdrawDailyLimit, holdDays: s.newAccountHoldDays, feePercent: s.withdrawFeePercent },
     notes: { deposit: s.depositNote, withdraw: s.withdrawNote },
     /** days / nextDays: Mon–Sun of this week and next week (next = this week's unless set on its own). */
@@ -676,10 +768,7 @@ export async function saveSettings(adminId: string, change: SettingsChange, labe
     if (w.feePercent < 0 || w.feePercent > 50 || !twoDecimals(w.feePercent)) throw new ApiError('VALIDATION', 'Commission must be between 0 and 50%, with at most 2 decimals.');
     if (!Number.isInteger(w.holdDays) || w.holdDays < 0 || w.holdDays > 90) throw new ApiError('VALIDATION', 'Hold must be 0–90 days.');
   }
-  const p = c.packageLinkRewardPercent;
-  if (p !== undefined && (p < 0 || p > 100 || !twoDecimals(p))) throw new ApiError('VALIDATION', 'The package link reward must be 0–100%.');
-  const slots = c.packageLinkSlots;
-  if (slots !== undefined && (!Number.isInteger(slots) || slots < 1 || slots > 50)) throw new ApiError('VALIDATION', 'Slots must be a whole number from 1 to 50.');
+  if (c.depositMinimum !== undefined && (c.depositMinimum < 100n || c.depositMinimum % 100n !== 0n)) throw new ApiError('VALIDATION', 'The minimum deposit must be at least $0.01, in whole cents.');
   if (c.inviteReward !== undefined && c.inviteReward < 0n) throw new ApiError('VALIDATION', 'The invite reward can’t be negative.');
   if (c.housePurchaseCode !== undefined) {
     if (!INVITE_CODE_PATTERN.test(c.housePurchaseCode)) throw new ApiError('VALIDATION', 'The RoomPay code has 6 letters and numbers, without 0, O, 1, I or L.');
@@ -695,9 +784,8 @@ export async function saveSettings(adminId: string, change: SettingsChange, labe
   const before = await getSettings();
   const data: Prisma.SettingsUpdateInput = {};
   if (c.inviteReward !== undefined) data.inviteReward = c.inviteReward;
-  if (c.packageLinkRewardPercent !== undefined) data.packageLinkRewardBp = Math.round(c.packageLinkRewardPercent * 100);
-  if (c.packageLinkSlots !== undefined) data.packageLinkSlots = c.packageLinkSlots;
   if (c.housePurchaseCode !== undefined) data.housePurchaseCode = c.housePurchaseCode;
+  if (c.depositMinimum !== undefined) data.depositMinimum = c.depositMinimum;
   if (c.withdraw) {
     Object.assign(data, { withdrawMinimum: c.withdraw.minimum, withdrawDailyLimit: c.withdraw.dailyLimit, newAccountHoldDays: c.withdraw.holdDays, withdrawFeeBp: Math.round(c.withdraw.feePercent * 100) });
   }

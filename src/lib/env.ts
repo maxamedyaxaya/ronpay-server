@@ -30,7 +30,10 @@ const schema = z.object({
   DB_TX_TIMEOUT_MS: z.coerce.number().int().min(5_000).max(120_000).default(20_000),
 });
 
-export const env = schema.parse(process.env);
+export const env = schema
+  .refine((e) => e.EMAIL_PROVIDER !== 'brevo' || !!e.BREVO_API_KEY, { message: 'EMAIL_PROVIDER="brevo" needs BREVO_API_KEY', path: ['BREVO_API_KEY'] })
+  .refine((e) => e.EMAIL_PROVIDER === 'console' || !e.EMAIL_FROM.includes('@example.com'), { message: 'Set EMAIL_FROM to the sender you verified', path: ['EMAIL_FROM'] })
+  .parse(process.env);
 export const isProd = env.NODE_ENV === 'production';
 /** Test-mode helpers (codes shown on screen, "act as admin") exist only outside production. */
 export const devTools = !isProd;

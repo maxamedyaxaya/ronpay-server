@@ -237,6 +237,9 @@ model PackageTier {
   price     BigInt
   visible   Boolean @default(true)
   sortOrder Int
+  /// For NEW purchases of this tier (§4.5.2): link reward in hundredths of a percent (90% = 9000) and slots per link.
+  rewardBp  Int     @default(9000)
+  slots     Int     @default(5)
 
   @@map("package_tiers")
 }
@@ -250,6 +253,9 @@ model Package {
   price      BigInt
   /// The link code in …/p/<code>.
   code       String    @unique
+  /// Copied from the tier when bought: later admin changes never touch an existing link (§4.5.2).
+  slots      Int       @default(5)
+  rewardBp   Int       @default(9000)
   /// The package link this one was bought through (uses one of its slots). Null = RoomPay code.
   viaId      String?
   via        Package?  @relation("Slots", fields: [viaId], references: [id])
@@ -315,9 +321,12 @@ model DailyClaim {
 model Settings {
   id                      Int           @id @default(1)
   inviteReward            BigInt        @default(500)
+  housePurchaseCode       String        @default("RPAY23")
+  /// UNUSED since Dec 2026 (reward % and slots are per tier now). Kept until every running server
+  /// is updated; then drop them in a migration.
   packageLinkRewardBp     Int           @default(9000)
   packageLinkSlots        Int           @default(5)
-  housePurchaseCode       String        @default("RPAY23")
+  depositMinimum          BigInt        @default(10000)
   withdrawMinimum         BigInt        @default(100000)
   withdrawDailyLimit      BigInt        @default(2000000)
   withdrawFeeBp           Int           @default(500)
@@ -339,6 +348,17 @@ model Settings {
   updatedAt               DateTime      @updatedAt
 
   @@map("settings")
+}
+
+/// Where members can be paid (§4.7): the admin adds, renames, turns off and orders them.
+model WithdrawMethod {
+  id        String  @id @default(cuid())
+  key       String  @unique
+  name      String
+  active    Boolean @default(true)
+  sortOrder Int     @default(0)
+
+  @@map("withdraw_methods")
 }
 
 /// Where members send deposits (§4.3).

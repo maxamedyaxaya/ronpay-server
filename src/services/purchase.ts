@@ -28,10 +28,10 @@ export async function buyPackage(tx: Tx, buyerId: string, tier: Tier, code: stri
   const s = await loadSettings(tx);
 
   // No buying a tier again while a package of that tier still has free slots (§4.4, Dec 2026).
-  const mine = await tx.package.findMany({ where: { memberId: buyerId, tier }, select: { _count: { select: { sales: true } } } });
-  const open = mine.find((p) => p._count.sales < s.packageLinkSlots);
+  const mine = await tx.package.findMany({ where: { memberId: buyerId, tier }, select: { slots: true, _count: { select: { sales: true } } } });
+  const open = mine.find((p) => p._count.sales < p.slots);
   if (open) {
-    throw new ApiError('PACKAGE_NOT_FULL', 'You can buy this package again when all its slots are used', { used: open._count.sales, slots: s.packageLinkSlots });
+    throw new ApiError('PACKAGE_NOT_FULL', 'You can buy this package again when all its slots are used', { used: open._count.sales, slots: open.slots });
   }
 
   // Every check first, so a refused code or a low balance writes nothing.
@@ -41,13 +41,15 @@ export async function buyPackage(tx: Tx, buyerId: string, tier: Tier, code: stri
 
   const buyer = await tx.member.findUniqueOrThrow({ where: { id: buyerId } });
   const pkg = await tx.package.create({
-    data: { memberId: buyerId, tier, price: item.price, code: await newLinkCode(tx, tier), viaId: link.house ? null : link.pkg.id },
+    // The new link keeps the tier's current reward % and slots for good (§4.5.2).
+    data: { memberId: buyerId, tier, price: item.price, slots: item.slots, rewardBp: item.rewardBp, code: await newLinkCode(tx, tier), viaId: link.house ? null : link.pkg.id },
   });
   await addTx(tx, { memberId: buyerId, type: 'PACKAGE_PURCHASE', amount: -item.price, packageId: pkg.id, tier });
   await notify(tx, buyerId, 'packageActive', {}, { tier });
 
   if (!link.house) {
-    const reward = percentOf(item.price, s.packageLinkRewardPercent);
+    // The link pays the % it was bought with.
+    const reward = percentOf(item.price, link.pkg.rewardBp / 100);
     const owner = link.owner;
     await credit(tx, owner.id, owner.flagged, { type: 'PACKAGE_LINK_REWARD', amount: reward, sourceMemberId: buyerId, packageId: link.pkg.id, tier });
     if (!owner.flagged) {

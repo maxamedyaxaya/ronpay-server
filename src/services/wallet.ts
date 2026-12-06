@@ -20,6 +20,8 @@ export async function submitDeposit(tx: Tx, memberId: string, req: DepositIn) {
     throw new ApiError('INVALID_INPUT', 'Pick a payment method');
   }
   if (req.amount <= 0n || req.amount % 100n !== 0n) throw new ApiError('INVALID_INPUT', 'Enter an amount in whole cents');
+  const s = await loadSettings(tx);
+  if (req.amount < s.depositMinimum) throw new ApiError('BELOW_MINIMUM', 'Below the minimum deposit', { minimum: s.depositMinimum });
   const reference = req.reference.trim().toUpperCase().replace(/\s+/g, '');
   const payer = req.payer.trim().replace(/\s+/g, ' ');
   const payerAccount = req.payerAccount?.trim().replace(/\s+/g, ' ') || null;
@@ -65,6 +67,8 @@ export async function requestWithdrawal(tx: Tx, memberId: string, amount: bigint
   const s = await loadSettings(tx);
   if (!m.emailConfirmedAt) throw new ApiError('EMAIL_NOT_CONFIRMED', 'Confirm your email first');
   if (!m.withdrawNumber || !m.withdrawMethod) throw new ApiError('NO_WITHDRAW_NUMBER', 'Add a withdrawal number first');
+  // The admin may have turned this method off since (§4.7): the member picks another one.
+  if (!(await tx.withdrawMethod.findFirst({ where: { name: m.withdrawMethod, active: true } }))) throw new ApiError('METHOD_OFF', 'This withdrawal method is not available. Pick another one.', { method: m.withdrawMethod });
   if (amount <= 0n || amount % 100n !== 0n) throw new ApiError('INVALID_INPUT', 'Enter an amount in whole cents');
   const holdUntil = new Date(m.createdAt.getTime() + s.newAccountHoldDays * 86_400_000);
   if (holdUntil > new Date()) throw new ApiError('NOT_AVAILABLE', 'New accounts can withdraw after a few days', { until: holdUntil.toISOString() });

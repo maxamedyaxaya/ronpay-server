@@ -30,6 +30,10 @@ export async function seedBasics() {
   for (const [i, a] of accounts.entries()) {
     await prisma.depositAccount.upsert({ where: { key: a.key }, update: {}, create: { ...a, sortOrder: i } });
   }
+  // Where members can be paid (§4.7); the admin changes this list in the panel.
+  for (const [i, a] of accounts.filter((x) => x.kind === 'MOBILE').entries()) {
+    await prisma.withdrawMethod.upsert({ where: { key: a.key }, update: {}, create: { key: a.key, name: a.name, sortOrder: i } });
+  }
 
   // Starting weekly total $0.10 (admin-editable), from this week on.
   const weekStart = weekStartOf(dayOf());

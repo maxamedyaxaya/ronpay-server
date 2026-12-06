@@ -46,7 +46,9 @@ export async function sendCode(to: string, purpose: 'confirm' | 'reset', code: s
           body: JSON.stringify({ from: env.EMAIL_FROM, to: [to], subject, text, html }),
         });
   if (!res.ok) {
-    logger.error({ status: res.status, provider: env.EMAIL_PROVIDER }, 'email not sent');
+    // The service's reason (e.g. "api key is not authorized"). It never contains the key or the code.
+    const reason = (await res.text().catch(() => '')).slice(0, 300);
+    logger.error({ status: res.status, provider: env.EMAIL_PROVIDER, reason }, 'email not sent');
     throw new Error('Email service refused the message');
   }
 }

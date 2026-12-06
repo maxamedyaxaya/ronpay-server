@@ -97,7 +97,7 @@ adminRoutes.get('/admin/tree', async (_req, res) => res.json(await admin.getTree
 adminRoutes.get('/admin/packages', async (_req, res) => res.json(await admin.listPackages()));
 adminRoutes.put('/admin/packages/:tier', async (req, res) => {
   const tier = z.enum(TIERS).parse(req.params.tier);
-  const b = body(req, z.object({ name: z.string().max(40), priceText: z.string().max(20), visible: z.boolean() }));
+  const b = body(req, z.object({ name: z.string().max(40), priceText: z.string().max(20), visible: z.boolean(), rewardPercent: z.number().min(0).max(100), slots: z.number().int().min(1).max(50) }));
   await admin.updatePackage(who(req), tier, b);
   res.json(ok);
 });
@@ -108,6 +108,12 @@ adminRoutes.get('/admin/rewards', async (_req, res) => res.json(await admin.list
 adminRoutes.get('/admin/deposits', async (req, res) => {
   const q = query(req, z.object({ status: z.enum(['PENDING', 'APPROVED', 'REJECTED', 'ALL']).default('PENDING') }));
   res.json(await admin.listDeposits(q.status));
+});
+/** Approve or reject several pending deposits at once. All or none. */
+adminRoutes.post('/admin/deposits/decide-many', async (req, res) => {
+  const b = body(req, z.object({ ids: z.array(z.string().max(40)).min(1).max(100), decision: z.enum(['approve', 'reject']), reason }));
+  await admin.decideDeposits(who(req), b.ids, b.decision, b.reason);
+  res.json(ok);
 });
 adminRoutes.post('/admin/deposits/:id/decide', async (req, res) => {
   const b = body(req, z.object({ decision: z.enum(['approve', 'reject']), reason }));
@@ -142,6 +148,23 @@ adminRoutes.post('/admin/withdrawals/approve', async (req, res) => {
   await admin.approveWithdrawals(who(req), body(req, z.object({ ids: z.array(z.string().max(40)).min(1).max(100) })).ids);
   res.json(ok);
 });
+/** Reject several at once with one reason (pending or approved). All or none. */
+adminRoutes.post('/admin/withdrawals/reject-many', async (req, res) => {
+  const b = body(req, z.object({ ids: z.array(z.string().max(40)).min(1).max(100), reason }));
+  await admin.rejectWithdrawals(who(req), b.ids, b.reason);
+  res.json(ok);
+});
+// Withdraw methods members can pick (§4.7)
+adminRoutes.get('/admin/withdraw-methods', async (_req, res) => res.json(await admin.listWithdrawMethods()));
+adminRoutes.put('/admin/withdraw-methods', async (req, res) => {
+  const b = body(req, z.object({ id: z.string().max(40).default(''), name: z.string().max(40), enabled: z.boolean() }));
+  await admin.saveWithdrawMethod(who(req), b);
+  res.json(ok);
+});
+adminRoutes.post('/admin/withdraw-methods/:id/move', async (req, res) => {
+  await admin.moveWithdrawMethod(who(req), id(req), body(req, z.object({ dir: z.union([z.literal(-1), z.literal(1)]) })).dir);
+  res.json(ok);
+});
 adminRoutes.post('/admin/withdrawals/:id/pay', async (req, res) => {
   await admin.payWithdrawal(who(req), id(req), body(req, z.object({ payoutRef: z.string().max(40) })).payoutRef);
   res.json(ok);
@@ -156,8 +179,7 @@ const money = z.bigint().min(0n).max(10_000_000_000n);
 const settingsChange = z
   .object({
     inviteReward: money,
-    packageLinkRewardPercent: z.number(),
-    packageLinkSlots: z.number().int(),
+    depositMinimum: money,
     housePurchaseCode: z.string().max(10),
     withdraw: z.object({ minimum: money, dailyLimit: money, holdDays: z.number().int(), feePercent: z.number() }),
     notes: z.object({ deposit: z.string().max(300), withdraw: z.string().max(300) }),
