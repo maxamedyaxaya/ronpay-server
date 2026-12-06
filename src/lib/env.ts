@@ -17,14 +17,14 @@ const schema = z.object({
   /** Shared with the website and admin servers: lets them pass on each visitor's address (for rate limits). */
   PROXY_KEY: z.union([z.literal(''), z.string().min(32, 'PROXY_KEY: at least 32 characters')]).optional(),
   EMAIL_PROVIDER: z.enum(['console', 'brevo', 'resend']).default('console'),
-  BREVO_API_KEY: z.string().optional(),
-  RESEND_API_KEY: z.string().optional(),
+  BREVO_API_KEY: z.string().trim().optional(),
+  RESEND_API_KEY: z.string().trim().optional(),
   EMAIL_FROM: z.string().default('RoomPay <no-reply@example.com>'),
-  R2_ACCOUNT_ID: z.string().optional(),
-  R2_ACCESS_KEY_ID: z.string().optional(),
-  R2_SECRET_ACCESS_KEY: z.string().optional(),
-  R2_BUCKET: z.string().optional(),
-  R2_PUBLIC_URL: z.string().optional(),
+  /** Poster images (Cloudinary → Dashboard → API Keys). */
+  /** Keys are trimmed: a space pasted along with a key would make the service refuse it. */
+  CLOUDINARY_CLOUD_NAME: z.string().trim().optional(),
+  CLOUDINARY_API_KEY: z.string().trim().optional(),
+  CLOUDINARY_API_SECRET: z.string().trim().optional(),
   /** Longest a money transaction may take (ms). Keep the default when the API runs next to the
    *  database; raise it only for development far from Neon (each query is a long round trip). */
   DB_TX_TIMEOUT_MS: z.coerce.number().int().min(5_000).max(120_000).default(20_000),

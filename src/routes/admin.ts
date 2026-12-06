@@ -217,7 +217,7 @@ adminRoutes.get('/admin/notifications', async (_req, res) => res.json(await admi
 
 // Posters
 adminRoutes.get('/admin/posters', async (_req, res) => res.json(await admin.listPosters()));
-/** Step 1 of adding a poster: the image goes to R2; the answer is its public address. */
+/** Step 1 of adding a poster: the image goes to Cloudinary; the answer is its public address. */
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: MAX_POSTER_BYTES, files: 1 } });
 adminRoutes.post('/admin/posters/upload', (req, res, next) => {
   upload.single('image')(req, res, (err: unknown) => {

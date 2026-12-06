@@ -54,7 +54,7 @@ The tests talk to Neon over the internet, so they take several minutes.
 |---|---|
 | Neon (database) | connected |
 | Email codes | `EMAIL_PROVIDER="console"` (development). Set `brevo` + `BREVO_API_KEY` + a verified `EMAIL_FROM` for real emails |
-| Cloudflare R2 (posters) | not set up yet: poster uploads answer "not available" until the five `R2_` settings are filled in |
+| Cloudinary (posters) | not set up yet: poster uploads answer "not available" until the three `CLOUDINARY_` settings are filled in |
 | Firebase (push) | not set up yet; in-app notifications work |
 | SMS | none, by decision |
 
