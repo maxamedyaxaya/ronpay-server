@@ -1,3 +1,5 @@
+import { createHash } from 'node:crypto';
+
 import { emailTestMode, env } from '../lib/env.ts';
 import { logger } from '../lib/logger.ts';
 
@@ -48,7 +50,11 @@ export async function sendCode(to: string, purpose: 'confirm' | 'reset', code: s
   if (!res.ok) {
     // The service's reason (e.g. "api key is not authorized"). It never contains the key or the code.
     const reason = (await res.text().catch(() => '')).slice(0, 300);
-    logger.error({ status: res.status, provider: env.EMAIL_PROVIDER, reason }, 'email not sent');
+    // To compare the server's key with a working copy without showing it: its length and a short
+    // fingerprint (first 8 characters of its SHA-256). Neither reveals the key.
+    const key = (env.EMAIL_PROVIDER === 'brevo' ? env.BREVO_API_KEY : env.RESEND_API_KEY) ?? '';
+    const keyCheck = { length: key.length, fingerprint: createHash('sha256').update(key).digest('hex').slice(0, 8) };
+    logger.error({ status: res.status, provider: env.EMAIL_PROVIDER, reason, keyCheck }, 'email not sent');
     throw new Error('Email service refused the message');
   }
 }
