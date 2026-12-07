@@ -1,5 +1,11 @@
 import { z } from 'zod';
 
+/**
+ * A key pasted into a hosting dashboard often brings spaces or the quotes from .env with it, and the
+ * service then refuses it ("Key not found"). Both are removed.
+ */
+const key = () => z.string().transform((v) => v.trim().replace(/^["'](.*)["']$/, '$1').trim()).optional();
+
 /** Settings from api/.env, checked once at start. Secrets are never logged (CLAUDE.md §6). */
 const schema = z.object({
   NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
@@ -17,14 +23,13 @@ const schema = z.object({
   /** Shared with the website and admin servers: lets them pass on each visitor's address (for rate limits). */
   PROXY_KEY: z.union([z.literal(''), z.string().min(32, 'PROXY_KEY: at least 32 characters')]).optional(),
   EMAIL_PROVIDER: z.enum(['console', 'brevo', 'resend']).default('console'),
-  BREVO_API_KEY: z.string().trim().optional(),
-  RESEND_API_KEY: z.string().trim().optional(),
+  BREVO_API_KEY: key(),
+  RESEND_API_KEY: key(),
   EMAIL_FROM: z.string().default('RoomPay <no-reply@example.com>'),
   /** Poster images (Cloudinary → Dashboard → API Keys). */
-  /** Keys are trimmed: a space pasted along with a key would make the service refuse it. */
-  CLOUDINARY_CLOUD_NAME: z.string().trim().optional(),
-  CLOUDINARY_API_KEY: z.string().trim().optional(),
-  CLOUDINARY_API_SECRET: z.string().trim().optional(),
+  CLOUDINARY_CLOUD_NAME: key(),
+  CLOUDINARY_API_KEY: key(),
+  CLOUDINARY_API_SECRET: key(),
   /** Longest a money transaction may take (ms). Keep the default when the API runs next to the
    *  database; raise it only for development far from Neon (each query is a long round trip). */
   DB_TX_TIMEOUT_MS: z.coerce.number().int().min(5_000).max(120_000).default(20_000),
