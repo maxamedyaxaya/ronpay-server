@@ -26,15 +26,15 @@ export const sumAmounts = (days: bigint[]) => days.reduce((a, b) => a + b, 0n);
 export async function daily(memberId: string) {
   const today = dayOf();
   const start = weekStartOf(today);
-  const [days, claims, packages, s] = await Promise.all([
+  const [days, claims, s] = await Promise.all([
     weekAmounts(prisma, start),
     prisma.dailyClaim.findMany({ where: { memberId, day: { gte: start, lte: today } } }),
-    prisma.package.count({ where: { memberId } }),
     loadSettings(),
   ]);
   const todayIndex = weekdayIndex(today);
   const claimedDays = claims.map((c) => weekdayIndex(c.day)).sort();
-  const can = s.dailyEnabled && packages > 0;
+  // Every member can claim, with or without a package (owner's choice, Dec 2026, §4.6).
+  const can = s.dailyEnabled;
   return {
     /** False while the admin has the daily reward switched off: the apps hide it. */
     enabled: s.dailyEnabled,
@@ -60,7 +60,6 @@ export async function daily(memberId: string) {
 export async function claimDaily(tx: Tx, memberId: string, dayIndex?: number) {
   await lockMember(tx, memberId);
   if (!(await loadSettings(tx)).dailyEnabled) throw new ApiError('NOT_AVAILABLE', 'The daily reward is switched off');
-  if ((await tx.package.count({ where: { memberId } })) === 0) throw new ApiError('NO_ACTIVE_PACKAGE', 'Buy a package first');
   const today = dayOf();
   const start = weekStartOf(today);
   const todayIndex = weekdayIndex(today);

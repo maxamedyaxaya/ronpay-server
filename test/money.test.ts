@@ -207,11 +207,9 @@ describe('package link (§4.5.2)', () => {
 });
 
 describe('daily reward (§4.6)', () => {
-  it('needs a package, pays weekly ÷ 7 once per day', async () => {
+  it('pays weekly ÷ 7 once per day, also without a package', async () => {
     const a = await signUp('Asha Test');
-    expect((await call('post', '/me/daily/claim', {}, { token: a.token, key: key() })).body.error.code).toBe('NO_ACTIVE_PACKAGE');
-    await fund(a, 1);
-    await buy(a, 'bronze', HOUSE);
+    // No package needed (owner's choice, Dec 2026).
     const first = await call('post', '/me/daily/claim', {}, { token: a.token, key: key() });
     expect(first.body.amount).toBe(143n); // $0.10 ÷ 7 = $0.0143
     const second = await call('post', '/me/daily/claim', {}, { token: a.token, key: key() });
