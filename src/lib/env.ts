@@ -26,6 +26,8 @@ const schema = z.object({
   BREVO_API_KEY: key(),
   RESEND_API_KEY: key(),
   EMAIL_FROM: z.string().default('RoomPay <no-reply@example.com>'),
+  /** Where the email pictures are (logo, banners). Default: <SITE_URL>/email (files in web/public/email). */
+  EMAIL_ASSETS_URL: z.string().url().optional(),
   /** Poster images (Cloudinary → Dashboard → API Keys). */
   CLOUDINARY_CLOUD_NAME: key(),
   CLOUDINARY_API_KEY: key(),

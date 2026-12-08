@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 
 import { emailTestMode, env } from '../lib/env.ts';
 import { logger } from '../lib/logger.ts';
+import { codeEmail } from './email-template.ts';
 
 /**
  * Sends the 6-digit codes (CLAUDE.md §4.1). EMAIL_PROVIDER picks the service:
@@ -19,15 +20,10 @@ export function testModeCode(email: string, purpose: 'confirm' | 'reset') {
   return c && Date.now() - c.at < CODE_MINUTES * 60_000 ? c.code : null;
 }
 
-const subjects = { confirm: 'Confirm your RoomPay email', reset: 'Your RoomPay password reset code' } as const;
-
 export async function sendCode(to: string, purpose: 'confirm' | 'reset', code: string) {
-  const subject = subjects[purpose];
-  const what = purpose === 'confirm' ? 'confirm your email address' : 'reset your password';
-  const text = `Your RoomPay code is ${code}. Use it to ${what}. It works for 15 minutes.\n\nIf you didn’t ask for this, you can ignore this email.`;
-  const html = `<div style="font-family:Arial,sans-serif;font-size:15px;color:#111">
-<p>Your RoomPay code is</p><p style="font-size:28px;font-weight:bold;letter-spacing:6px">${code}</p>
-<p>Use it to ${what}. It works for 15 minutes.</p><p style="color:#666">If you didn’t ask for this, you can ignore this email.</p></div>`;
+  // Images (logo, banner) come from the member website unless EMAIL_ASSETS_URL says otherwise.
+  const assets = env.EMAIL_ASSETS_URL || `${env.SITE_URL.replace(/\/$/, '')}/email`;
+  const { subject, text, html } = codeEmail(purpose, code, assets, CODE_MINUTES);
 
   if (env.EMAIL_PROVIDER === 'console') {
     lastCodes.set(`${purpose}:${to.toLowerCase()}`, { code, at: Date.now() });
