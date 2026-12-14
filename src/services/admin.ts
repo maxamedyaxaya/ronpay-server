@@ -352,7 +352,7 @@ export async function getTree() {
   });
   const roots = all.filter((m) => !m.inviterId).map(build);
 
-  // Automatic checks (§4.10): many sign-ups from one code within minutes, shared devices, self-invites.
+  // Automatic checks (§4.10): many sign-ups from one code within minutes, shared devices.
   const alerts: { id: string; kind: 'burst' | 'device' | 'self'; title: string; detail: string }[] = [];
   for (const [inviterId, list] of kids) {
     const times = list.map((k) => k.createdAt.getTime()).sort((a, b) => a - b);
@@ -367,7 +367,6 @@ export async function getTree() {
   const shared = await prisma.$queryRaw<{ device: string; n: bigint }[]>`
     SELECT d AS device, COUNT(*)::bigint AS n FROM members, unnest("deviceIds") AS d GROUP BY d HAVING COUNT(*) > 1 LIMIT 20`;
   for (const d of shared) alerts.push({ id: `device-${d.device}`, kind: 'device', title: 'Shared device', detail: `${d.n} accounts on one device` });
-  for (const m of all.filter((x) => x.flagReason?.includes('Self-invite'))) alerts.push({ id: `self-${m.id}`, kind: 'self', title: 'Self-invite blocked', detail: `${m.name}: an invite from their own device` });
   return { roots, alerts };
 }
 

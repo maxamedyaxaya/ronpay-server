@@ -99,8 +99,8 @@ export async function signUp(req: SignUp): Promise<Tokens> {
   if (!link && req.inviteCode && !byCode) throw new ApiError('INVITE_NOT_FOUND', 'No member has this invite code');
   const inviter = link?.member ?? byCode;
   // No self-invites: an invite from an account used on this same device is refused (§4.1).
+  // Trying is not flagged (owner's choice, Dec 2026): the sign-up is simply refused.
   if (inviter && req.deviceId && inviter.deviceIds.includes(req.deviceId)) {
-    await prisma.member.update({ where: { id: inviter.id }, data: { flagged: true, flagReason: 'Self-invite attempt from the same device' } });
     throw new ApiError('SELF_INVITE', 'You can’t use an invite from an account on this device');
   }
 
