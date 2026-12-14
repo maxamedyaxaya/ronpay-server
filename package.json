@@ -14,7 +14,9 @@
     "db:deploy": "prisma migrate deploy",
     "db:seed": "tsx --env-file=.env src/seed.ts",
     "postinstall": "prisma generate",
-    "admin:create": "tsx --env-file=.env src/create-admin.ts"
+    "admin:create": "tsx --env-file=.env src/create-admin.ts",
+    "mock:create": "tsx --env-file=.env src/mock-users.ts create",
+    "mock:delete": "tsx --env-file=.env src/mock-users.ts delete"
   },
   "dependencies": {
     "@neon/config": "^1.14.0",

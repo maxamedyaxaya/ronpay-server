@@ -1,7 +1,6 @@
 import { afterAll, beforeEach, describe, expect, it } from 'vitest';
 
 import { hashSecret } from '../src/lib/hash.ts';
-import { dayOf, weekdayIndex } from '../src/lib/time.ts';
 import { balance, buy, call, fund, key, prisma, readyToWithdraw, resetDb, signUp } from './helpers.ts';
 
 /**
@@ -151,20 +150,29 @@ describe('admin switches', () => {
     expect((await call('post', '/me/daily/claim', {}, { token: a.token, key: key() })).body.error.code).toBe('NOT_AVAILABLE');
   }, LONG);
 
-  it('missed days can be claimed later in the week when the admin allows it', async () => {
-    const token = await adminToken();
-    const today = weekdayIndex(dayOf());
+  it('a new member starts on Day 1; the cycle restarts after Day 7', async () => {
     const a = await signUp('Asha Test');
+    expect((await call('get', '/me/daily', undefined, { token: a.token })).body).toMatchObject({ todayIndex: 0, claimedDays: [], missedClaimable: [] });
+    // Signed up 9 days ago: Day 1 … Day 7, then Day 1, Day 2 → today is Day 3 of the second cycle.
+    await prisma.member.update({ where: { id: a.id }, data: { createdAt: new Date(Date.now() - 9 * 86_400_000) } });
+    expect((await call('get', '/me/daily', undefined, { token: a.token })).body.todayIndex).toBe(2);
+  }, LONG);
+
+  it('missed days can be claimed later in the cycle when the admin allows it', async () => {
+    const token = await adminToken();
+    const today = 3; // signed up 3 days ago: today is Day 4
+    const a = await signUp('Asha Test');
+    await prisma.member.update({ where: { id: a.id }, data: { createdAt: new Date(Date.now() - today * 86_400_000) } });
     await fund(a, 1);
     await buy(a, 'bronze', 'RPAY23');
     const days = [$(0.01), $(0.02), $(0.03), $(0.04), $(0.05), $(0.06), $(0.07)];
     await call('patch', '/admin/settings', { change: { daily: { enabled: true, missedRule: 'CLAIM_UNTIL_WEEK_END', days, week: 'this' } } }, { token });
     const d = (await call('get', '/me/daily', undefined, { token: a.token })).body;
     expect(d.missedClaimable).toEqual([...Array(today).keys()]);
-    if (today > 0) {
-      expect((await call('post', '/me/daily/claim', { day: 0 }, { token: a.token, key: key() })).status).toBe(200);
-      expect(await balance(a)).toBe(days[0]);
-    }
+    expect((await call('post', '/me/daily/claim', { day: 0 }, { token: a.token, key: key() })).status).toBe(200);
+    expect(await balance(a)).toBe(days[0]);
+    // A day later in the cycle than today can't be claimed yet.
+    expect((await call('post', '/me/daily/claim', { day: 5 }, { token: a.token, key: key() })).body.error.code).toBe('NOT_AVAILABLE');
   }, LONG);
 
   it('leaderboard off: members can’t open it', async () => {

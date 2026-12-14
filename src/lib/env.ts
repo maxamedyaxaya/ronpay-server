@@ -22,7 +22,8 @@ const schema = z.object({
   SITE_URL: z.string().default('http://localhost:3002'),
   /** Shared with the website and admin servers: lets them pass on each visitor's address (for rate limits). */
   PROXY_KEY: z.union([z.literal(''), z.string().min(32, 'PROXY_KEY: at least 32 characters')]).optional(),
-  EMAIL_PROVIDER: z.enum(['console', 'brevo', 'resend']).default('console'),
+  /** Codes are always emailed (Brevo; Resend kept as a spare). There is no test mode (Dec 2026). */
+  EMAIL_PROVIDER: z.enum(['brevo', 'resend']).default('brevo'),
   BREVO_API_KEY: key(),
   RESEND_API_KEY: key(),
   EMAIL_FROM: z.string().default('RoomPay <no-reply@example.com>'),
@@ -38,15 +39,11 @@ const schema = z.object({
 });
 
 export const env = schema
-  .refine((e) => e.EMAIL_PROVIDER !== 'brevo' || !!e.BREVO_API_KEY, { message: 'EMAIL_PROVIDER="brevo" needs BREVO_API_KEY', path: ['BREVO_API_KEY'] })
-  .refine((e) => e.EMAIL_PROVIDER === 'console' || !e.EMAIL_FROM.includes('@example.com'), { message: 'Set EMAIL_FROM to the sender you verified', path: ['EMAIL_FROM'] })
+  // The automatic tests send no email (see services/email.ts), so they need no key.
+  .refine((e) => e.NODE_ENV === 'test' || e.EMAIL_PROVIDER !== 'brevo' || !!e.BREVO_API_KEY, { message: 'Emails need BREVO_API_KEY', path: ['BREVO_API_KEY'] })
+  .refine((e) => e.NODE_ENV === 'test' || e.EMAIL_PROVIDER !== 'resend' || !!e.RESEND_API_KEY, { message: 'EMAIL_PROVIDER="resend" needs RESEND_API_KEY', path: ['RESEND_API_KEY'] })
+  .refine((e) => e.NODE_ENV === 'test' || !e.EMAIL_FROM.includes('@example.com'), { message: 'Set EMAIL_FROM to the sender you verified', path: ['EMAIL_FROM'] })
   .parse(process.env);
 export const isProd = env.NODE_ENV === 'production';
-/** Test-mode helpers (codes shown on screen, "act as admin") exist only outside production. */
+/** Developer helpers ("act as admin" buttons on a developer's computer) exist only outside production. */
 export const devTools = !isProd;
-/**
- * Test mode for email codes: no email service yet (EMAIL_PROVIDER="console"), live or local.
- * Nothing is emailed; a member sees their own confirm code in the apps, and reset codes are shown
- * only to the admin (showing them publicly would let anyone take over any account).
- */
-export const emailTestMode = env.EMAIL_PROVIDER === 'console';

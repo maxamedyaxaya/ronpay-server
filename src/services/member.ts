@@ -1,4 +1,4 @@
-import { initialsOf, maskNumber } from '../lib/codes.ts';
+import { initialsOf, shortName } from '../lib/codes.ts';
 import { ApiError } from '../lib/errors.ts';
 import { hashSecret } from '../lib/hash.ts';
 import { prisma } from '../lib/prisma.ts';
@@ -20,37 +20,23 @@ export async function profile(memberId: string) {
     initials: initialsOf(m.name),
     email: m.email,
     emailConfirmed: !!m.emailConfirmedAt,
-    nickname: m.nickname,
-    useNickname: m.useNickname,
     pushEnabled: m.pushEnabled,
     withdrawMethod: m.withdrawMethod,
-    // Only the end of the number leaves the server.
-    withdrawNumber: m.withdrawNumber ? maskNumber(m.withdrawNumber) : null,
+    // Shown in full to the member (owner's choice, Dec 2026).
+    withdrawNumber: m.withdrawNumber,
     hasPin: !!m.pinHash,
     inviteCode: m.inviteCode,
   };
 }
 
-export type ProfileUpdate = { name?: string; nickname?: string | null; useNickname?: boolean; pushEnabled?: boolean };
+export type ProfileUpdate = { name?: string; pushEnabled?: boolean };
 
 export async function updateProfile(memberId: string, u: ProfileUpdate) {
-  const m = await prisma.member.findUniqueOrThrow({ where: { id: memberId } });
   const data: Record<string, unknown> = {};
   if (u.name !== undefined) {
     const name = cleanName(u.name);
     if (name.length < 2 || name.length > 60) throw new ApiError('INVALID_INPUT', 'Enter your full name');
     data.name = name;
-  }
-  let nickname = m.nickname;
-  if (u.nickname !== undefined) {
-    nickname = u.nickname?.trim() || null;
-    if (nickname && (nickname.length < 2 || nickname.length > 20)) throw new ApiError('INVALID_INPUT', 'Nicknames have 2 to 20 characters');
-    data.nickname = nickname;
-    if (!nickname) data.useNickname = false;
-  }
-  if (u.useNickname !== undefined) {
-    if (u.useNickname && !nickname) throw new ApiError('INVALID_INPUT', 'Set a nickname first');
-    data.useNickname = u.useNickname;
   }
   if (u.pushEnabled !== undefined) data.pushEnabled = u.pushEnabled;
   await prisma.member.update({ where: { id: memberId }, data });
@@ -65,7 +51,7 @@ export async function setWithdrawNumber(memberId: string, method: string, number
   if (!account || !account.active || digits.length < 7 || digits.length > 15) throw new ApiError('INVALID_INPUT', 'Enter a valid number');
   await prisma.$transaction(async (tx) => {
     await tx.member.update({ where: { id: memberId }, data: { withdrawMethod: account.name, withdrawNumber: number.trim().replace(/\s+/g, ' ') } });
-    await notify(tx, memberId, 'withdrawNumberChanged', { method: account.name, number: maskNumber(digits) });
+    await notify(tx, memberId, 'withdrawNumberChanged', { method: account.name, number: number.trim().replace(/\s+/g, ' ') });
   });
   return profile(memberId);
 }
@@ -176,7 +162,8 @@ export async function leaderboard(memberId: string, period: Period, check = true
   const shown = (id: string) => {
     const m = byId.get(id);
     if (!m) return 'Member';
-    return m.useNickname && m.nickname ? m.nickname : m.name;
+    // First name + last initial, e.g. "Ahmed M." (no nicknames since Dec 2026, §4.8).
+    return shortName(m.name);
   };
   const leaders = top.map((r, i) => ({
     rank: i + 1,

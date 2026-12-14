@@ -14,7 +14,7 @@ export default tseslint.config(
     },
   },
   {
-    files: ['scripts/**', 'src/seed.ts', 'src/create-admin.ts', 'test/**'],
+    files: ['scripts/**', 'src/seed.ts', 'src/create-admin.ts', 'src/mock-users.ts', 'test/**'],
     languageOptions: { globals: { console: 'readonly', process: 'readonly' } },
     rules: { 'no-console': 'off' },
   },

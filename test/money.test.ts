@@ -184,14 +184,14 @@ describe('package link (§4.5.2)', () => {
     expect(await prisma.package.count({ where: { viaId: link.id } })).toBe(5);
   }, LONG);
 
-  it('first package through the inviter’s own code pays only the link reward', async () => {
+  it('first package through the inviter’s own code pays the link reward and the invite reward', async () => {
     const inviter = await signUp('Hodan Test');
     await fund(inviter, 1);
     await buy(inviter, 'bronze', HOUSE);
     const friend = await signUp('Faarax Test', { inviteCode: inviter.inviteCode });
     await fund(friend, 1);
     await buy(friend, 'bronze', inviter.inviteCode);
-    expect(await balance(inviter)).toBe($(0.9)); // not 0.95
+    expect(await balance(inviter)).toBe($(0.95)); // $0.90 link reward + $0.05 invite reward (Dec 2026)
   });
 
   it('signing up through a package link makes its owner the inviter', async () => {

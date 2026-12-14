@@ -8,9 +8,7 @@ import { audit } from './audit.ts';
 import { sumAmounts, weekAmounts } from './daily.ts';
 import { addTx, balanceOf, lockMember } from './ledger.ts';
 import { loadSettings } from './settings.ts';
-import { emailTestMode } from '../lib/env.ts';
 import { requestPasswordReset } from './auth.ts';
-import { testModeCode } from './email.ts';
 import * as wallet from './wallet.ts';
 
 /**
@@ -133,7 +131,7 @@ async function memberRows(where: Prisma.MemberWhereInput, skip = 0, take?: numbe
     name: m.name,
     initials: initialsOf(m.name),
     email: m.email,
-    phone: m.withdrawNumber ? maskNumber(m.withdrawNumber) : null,
+    phone: m.withdrawNumber,
     inviteCode: m.inviteCode,
     topTier: [...m.packages].sort(byPriceDesc)[0]?.tier ?? null,
     slotsUsed: m.packages.reduce((n, p) => n + p._count.sales, 0),
@@ -313,18 +311,6 @@ export async function sendPasswordReset(adminId: string, id: string) {
   await audit(prisma, adminId, 'Sent password reset email', m.name, null, null, null, id);
 }
 
-/**
- * Test mode (no email service yet): the member's current codes, so support can give them on
- * WhatsApp. Viewing them is written to the audit log, because a reset code opens the account.
- */
-export async function testCodes(adminId: string, id: string) {
-  if (!emailTestMode) return { testMode: false, confirm: null, reset: null };
-  const m = await prisma.member.findUnique({ where: { id } });
-  if (!m) throw new ApiError('NOT_FOUND', 'Member not found');
-  const codes = { testMode: true, confirm: testModeCode(m.email, 'confirm'), reset: testModeCode(m.email, 'reset') };
-  if (codes.confirm || codes.reset) await audit(prisma, adminId, 'Viewed test-mode email codes', m.name, null, null, null, id);
-  return codes;
-}
 
 // ---------- Referral tree ----------
 

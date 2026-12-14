@@ -53,7 +53,7 @@ The tests talk to Neon over the internet, so they take several minutes.
 | Service | Status |
 |---|---|
 | Neon (database) | connected |
-| Email codes | `EMAIL_PROVIDER="console"` (development). Set `brevo` + `BREVO_API_KEY` + a verified `EMAIL_FROM` for real emails |
+| Email codes | always emailed with Brevo: `BREVO_API_KEY` + a verified `EMAIL_FROM` (no test mode; the automatic tests send nothing) |
 | Cloudinary (posters) | not set up yet: poster uploads answer "not available" until the three `CLOUDINARY_` settings are filled in |
 | Firebase (push) | not set up yet; in-app notifications work |
 | SMS | none, by decision |

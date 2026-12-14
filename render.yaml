@@ -38,9 +38,9 @@ services:
       # The website address, used in invite and package links.
       - key: SITE_URL
         sync: false
-      # "console" until the Brevo key arrives; then "brevo" + BREVO_API_KEY + EMAIL_FROM.
+      # Codes are always emailed with Brevo (no test mode): BREVO_API_KEY + a verified EMAIL_FROM.
       - key: EMAIL_PROVIDER
-        value: console
+        value: brevo
       - key: BREVO_API_KEY
         sync: false
       - key: EMAIL_FROM

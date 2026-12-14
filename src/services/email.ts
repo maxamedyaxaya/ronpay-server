@@ -1,35 +1,22 @@
 import { createHash } from 'node:crypto';
 
-import { emailTestMode, env } from '../lib/env.ts';
+import { env } from '../lib/env.ts';
 import { logger } from '../lib/logger.ts';
 import { codeEmail } from './email-template.ts';
 
 /**
- * Sends the 6-digit codes (CLAUDE.md §4.1). EMAIL_PROVIDER picks the service:
- *  - console: TEST MODE (until Brevo is set up), live or local. Nothing is sent; the last code
- *    is kept in memory for 15 minutes: the member sees their own confirm code (GET /dev/code)
- *    and the admin sees reset codes on the member's page.
- *  - brevo / resend: the real services, with an API key in .env.
+ * Emails the 6-digit codes (CLAUDE.md §4.1) with Brevo (or Resend, EMAIL_PROVIDER). Codes are
+ * never shown on screen anywhere: there is no test mode (Dec 2026).
  */
 const CODE_MINUTES = 15;
-const lastCodes = new Map<string, { code: string; at: number }>();
-/** The newest code "sent" to this address in test mode, while it is still valid. */
-export function testModeCode(email: string, purpose: 'confirm' | 'reset') {
-  if (!emailTestMode) return null;
-  const c = lastCodes.get(`${purpose}:${email.toLowerCase()}`);
-  return c && Date.now() - c.at < CODE_MINUTES * 60_000 ? c.code : null;
-}
 
 export async function sendCode(to: string, purpose: 'confirm' | 'reset', code: string) {
   // Images (logo, banner) come from the member website unless EMAIL_ASSETS_URL says otherwise.
   const assets = env.EMAIL_ASSETS_URL || `${env.SITE_URL.replace(/\/$/, '')}/email`;
   const { subject, text, html } = codeEmail(purpose, code, assets, CODE_MINUTES);
 
-  if (env.EMAIL_PROVIDER === 'console') {
-    lastCodes.set(`${purpose}:${to.toLowerCase()}`, { code, at: Date.now() });
-    logger.info({ purpose }, 'email code created (test mode: not sent)');
-    return;
-  }
+  // The automatic tests never send email (they use made-up addresses).
+  if (env.NODE_ENV === 'test') return;
   const from = parseFrom(env.EMAIL_FROM);
   const res =
     env.EMAIL_PROVIDER === 'brevo'

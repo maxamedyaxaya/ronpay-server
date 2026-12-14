@@ -1,5 +1,5 @@
 import { Prisma, type Deposit, type Withdrawal } from '../generated/prisma/client.ts';
-import { firstName, maskNumber } from '../lib/codes.ts';
+import { firstName } from '../lib/codes.ts';
 import { ApiError } from '../lib/errors.ts';
 import { formatUsd, withdrawFee } from '../lib/money.ts';
 import { prisma, type Tx } from '../lib/prisma.ts';
@@ -104,7 +104,7 @@ export async function payWithdrawal(tx: Tx, id: string, adminId: string, payoutR
   if (done.count !== 1) throw new ApiError('CONFLICT', 'This withdrawal is not open any more');
   const w = await tx.withdrawal.findUniqueOrThrow({ where: { id } });
   // The notification shows what was actually sent (after the commission).
-  await notify(tx, w.memberId, 'withdrawalPaid', { number: maskNumber(w.number), ref }, { amount: w.amount - w.fee });
+  await notify(tx, w.memberId, 'withdrawalPaid', { number: w.number, ref }, { amount: w.amount - w.fee });
   return w;
 }
 
@@ -158,7 +158,7 @@ const withdrawalOut = (w: Withdrawal): TxOut => ({
   at: w.createdAt.toISOString(),
   method: w.method,
   ref: w.payoutRef ?? undefined,
-  number: maskNumber(w.number),
+  number: w.number,
   fee: w.fee,
   receive: w.amount - w.fee,
 });

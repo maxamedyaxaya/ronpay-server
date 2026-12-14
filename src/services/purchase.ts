@@ -62,8 +62,9 @@ export async function buyPackage(tx: Tx, buyerId: string, tier: Tier, code: stri
   // First package: the invite reward, exactly once (firstPurchaseAt is set under the row lock).
   if (!buyer.firstPurchaseAt) {
     await tx.member.update({ where: { id: buyerId }, data: { firstPurchaseAt: new Date() } });
-    const viaInviter = !link.house && link.owner.id === buyer.inviterId;
-    if (buyer.inviterId && !viaInviter) {
+    // Paid even when the package was bought with the inviter's own code or link (owner's choice,
+    // Dec 2026): the inviter then gets both rewards.
+    if (buyer.inviterId) {
       const inviter = await tx.member.findUniqueOrThrow({ where: { id: buyer.inviterId } });
       await credit(tx, inviter.id, inviter.flagged, { type: 'REFERRAL_REWARD', amount: s.inviteReward, sourceMemberId: buyerId });
       if (!inviter.flagged) await notify(tx, inviter.id, 'inviteReward', { name: firstName(buyer.name) }, { amount: s.inviteReward });

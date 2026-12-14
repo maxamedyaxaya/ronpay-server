@@ -83,7 +83,6 @@ adminRoutes.post('/admin/members/:id/log-out', async (req, res) => {
   await admin.logoutAllDevices(who(req), id(req));
   res.json(ok);
 });
-adminRoutes.get('/admin/members/:id/test-codes', async (req, res) => res.json(await admin.testCodes(who(req), id(req))));
 adminRoutes.post('/admin/members/:id/password-reset', async (req, res) => {
   await admin.sendPasswordReset(who(req), id(req));
   res.json(ok);

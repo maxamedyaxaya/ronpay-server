@@ -30,7 +30,7 @@ memberRoutes.use('/me', requireMember);
 
 memberRoutes.get('/me/profile', async (req, res) => res.json(await member.profile(me(req))));
 memberRoutes.patch('/me/profile', async (req, res) => {
-  const b = body(req, z.object({ name: z.string().max(60).optional(), nickname: z.string().max(20).nullable().optional(), useNickname: z.boolean().optional(), pushEnabled: z.boolean().optional() }));
+  const b = body(req, z.object({ name: z.string().max(60).optional(), pushEnabled: z.boolean().optional() }));
   res.json(await member.updateProfile(me(req), b));
 });
 memberRoutes.put('/me/withdraw-number', withdrawLimit, async (req, res) => {

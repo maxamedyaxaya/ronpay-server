@@ -7,10 +7,8 @@ import { deviceOf, me, requireMember } from '../middleware/auth.ts';
 import { codeLimit, loginLimit, lookupLimit, refreshLimit, signUpLimit } from '../middleware/limits.ts';
 import { body, query } from '../middleware/validate.ts';
 import * as auth from '../services/auth.ts';
-import { testModeCode } from '../services/email.ts';
 import { getPackageLink } from '../services/links.ts';
 import { prisma } from '../lib/prisma.ts';
-import { devTools, emailTestMode } from '../lib/env.ts';
 
 export const authRoutes = Router();
 
@@ -115,20 +113,3 @@ authRoutes.get('/me/invite-code', requireMember, async (req, res) => {
   res.json({ code: m.inviteCode });
 });
 
-/** Development only: the last code "emailed" in console mode, for the test-mode box. */
-/**
- * Test mode (no email service yet): the code that would have been emailed. A member only ever
- * gets their OWN confirm code. Reset codes are public only on a developer's computer; live, the
- * admin sees them on the member's page (otherwise anyone could take over any account).
- */
-authRoutes.get('/dev/code', async (req, res) => {
-  if (!emailTestMode) throw new ApiError('NOT_FOUND', 'Not found');
-  const q = query(req, z.object({ purpose: z.enum(['confirm', 'reset']), email: z.string().max(200).optional() }));
-  if (q.purpose === 'reset') {
-    res.json({ code: devTools ? testModeCode(q.email?.trim() ?? '', 'reset') : null });
-    return;
-  }
-  await new Promise<void>((resolve, reject) => requireMember(req, res, (e?: unknown) => (e ? reject(e) : resolve())));
-  const address = (await prisma.member.findUniqueOrThrow({ where: { id: me(req) } })).email;
-  res.json({ code: testModeCode(address, 'confirm') });
-});
