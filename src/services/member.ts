@@ -142,12 +142,14 @@ export async function leaderboard(memberId: string, period: Period, check = true
   if (check && (!s.leaderboardEnabled || !s.leaderboardPeriods.includes(period))) throw new ApiError('NOT_AVAILABLE', 'This leaderboard is not shown');
   const since = periodStart(period) ?? new Date(0);
   const hide = s.leaderboardHideFlagged;
+  // Only invited friends who bought a package count: one paid invite reward each (§4.8,
+  // owner's choice Dec 2026), so the count and the money always match.
   const rows = await prisma.$queryRaw<Row[]>`
-    SELECT i.id, COUNT(m.id)::bigint AS invites
-    FROM members m JOIN members i ON i.id = m."inviterId"
-    WHERE m."createdAt" >= ${since} AND (${!hide} OR i.flagged = false)
+    SELECT i.id, COUNT(t.id)::bigint AS invites
+    FROM transactions t JOIN members i ON i.id = t."memberId"
+    WHERE t.type = 'REFERRAL_REWARD' AND t."createdAt" >= ${since} AND (${!hide} OR i.flagged = false)
     GROUP BY i.id
-    ORDER BY invites DESC, MIN(m."createdAt") ASC`;
+    ORDER BY invites DESC, MIN(t."createdAt") ASC`;
   const top = rows.slice(0, s.leaderboardSize);
   const ids = top.map((r) => r.id);
   const [members, earned, tiers] = await Promise.all([

@@ -206,6 +206,22 @@ describe('package link (§4.5.2)', () => {
   });
 });
 
+describe('leaderboard (§4.8)', () => {
+  it('counts only invited friends who bought a package', async () => {
+    const inviter = await signUp('Hodan Test');
+    const buyer = await signUp('Faarax Test', { inviteCode: inviter.inviteCode });
+    await signUp('Sahra Test', { inviteCode: inviter.inviteCode }); // signed up, never buys
+    const lonely = await signUp('Omar Test');
+    await signUp('Nimco Test', { inviteCode: lonely.inviteCode }); // signed up, never buys
+    await fund(buyer, 1);
+    await buy(buyer, 'bronze', HOUSE);
+    const board = (await call('get', '/me/leaderboard?period=all', undefined, { token: inviter.token })).body;
+    expect(board.leaders).toHaveLength(1);
+    expect(board.leaders[0]).toMatchObject({ name: 'Hodan T.', invites: 1, earned: $(0.05) });
+    expect(board.me).toMatchObject({ rank: 1, invites: 1, earned: $(0.05) });
+  });
+});
+
 describe('daily reward (§4.6)', () => {
   it('pays weekly ÷ 7 once per day, also without a package', async () => {
     const a = await signUp('Asha Test');

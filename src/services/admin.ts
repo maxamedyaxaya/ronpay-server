@@ -819,11 +819,12 @@ export async function getRewardStats() {
 export async function getLeaderboard(period: 'today' | 'week' | 'month' | 'all') {
   const s = await loadSettings();
   const since = periodStart(period) ?? new Date(0);
+  // Same as the members' leaderboard: only friends who bought a package (paid invite rewards, §4.8).
   const rows = await prisma.$queryRaw<{ id: string; invites: bigint }[]>`
-    SELECT i.id, COUNT(m.id)::bigint AS invites
-    FROM members m JOIN members i ON i.id = m."inviterId"
-    WHERE m."createdAt" >= ${since} AND (${!s.leaderboardHideFlagged} OR i.flagged = false)
-    GROUP BY i.id ORDER BY invites DESC, MIN(m."createdAt") ASC LIMIT ${s.leaderboardSize}`;
+    SELECT i.id, COUNT(t.id)::bigint AS invites
+    FROM transactions t JOIN members i ON i.id = t."memberId"
+    WHERE t.type = 'REFERRAL_REWARD' AND t."createdAt" >= ${since} AND (${!s.leaderboardHideFlagged} OR i.flagged = false)
+    GROUP BY i.id ORDER BY invites DESC, MIN(t."createdAt") ASC LIMIT ${s.leaderboardSize}`;
   const ids = rows.map((r) => r.id);
   const [members, earned, pkgs] = await Promise.all([
     prisma.member.findMany({ where: { id: { in: ids } }, select: { id: true, name: true } }),
