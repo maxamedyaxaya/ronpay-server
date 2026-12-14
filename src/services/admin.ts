@@ -199,7 +199,7 @@ export async function getMember(id: string) {
     where: { id },
     include: {
       inviter: { select: { id: true, name: true } },
-      packages: { orderBy: { boughtAt: 'desc' }, include: { _count: { select: { sales: true } } } },
+      packages: { orderBy: { boughtAt: 'desc' }, include: { _count: { select: { sales: true } }, via: { select: { member: { select: { name: true, inviteCode: true } } } } } },
       sessions: { orderBy: { lastUsedAt: 'desc' }, take: 1 },
     },
   });
@@ -222,7 +222,17 @@ export async function getMember(id: string) {
     withdrawn: sum(withdrawals.filter((w) => w.status === 'PAID').map((w) => w.amount)),
     locked: sum(withdrawals.filter((w) => w.status === 'PENDING' || w.status === 'APPROVED').map((w) => w.amount)),
     withdrawMethod: m.withdrawMethod,
-    packages: m.packages.map((p) => ({ id: p.id, tier: p.tier, price: p.price, boughtAt: iso(p.boughtAt), used: p._count.sales, total: p.slots })),
+    packages: m.packages.map((p) => ({
+      id: p.id,
+      tier: p.tier,
+      price: p.price,
+      boughtAt: iso(p.boughtAt),
+      used: p._count.sales,
+      total: p.slots,
+      // The package's own link code, and whose code it was bought with (none = the RoomPay code).
+      code: p.code,
+      boughtWith: p.via ? { name: p.via.member.name, code: p.via.member.inviteCode } : null,
+    })),
     team: invited.map((x) => ({
       id: x.id,
       name: x.name,
