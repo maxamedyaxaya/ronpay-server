@@ -107,7 +107,7 @@ export async function dashboard() {
       commission: sum(paidToday.map((w) => w.fee)),
     },
     flagged: flagged.length ? { count: flagged.length, detail: flagged[0].flagReason ? `${flagged[0].name}: ${flagged[0].flagReason}` : 'Review in the referral tree' } : null,
-    pendingWithdrawals: await withdrawalRows({ status: 'PENDING' }, 'asc'),
+    pendingWithdrawals: await withdrawalRows({ status: 'PENDING' }, 'desc'),
     badges: await badges(),
   };
 }
@@ -485,7 +485,7 @@ export async function listDeposits(status: DepositStatus | 'ALL') {
   const [rows, accounts, waiting, today, decided] = await Promise.all([
     prisma.deposit.findMany({
       where: status === 'ALL' ? {} : { status },
-      orderBy: { createdAt: status === 'PENDING' ? 'asc' : 'desc' },
+      orderBy: { createdAt: 'desc' }, // newest first, also while waiting (owner's request, Dec 2026)
       take: 60,
       include: { member: { select: { id: true, name: true } } },
     }),
@@ -621,7 +621,7 @@ async function withdrawalRows(where: Prisma.WithdrawalWhereInput, order: 'asc' |
 }
 
 export async function listWithdrawals(status: WithdrawalStatus) {
-  const [rows, grouped] = await Promise.all([withdrawalRows({ status }, status === 'PENDING' ? 'asc' : 'desc'), prisma.withdrawal.groupBy({ by: ['status'], _count: true })]);
+  const [rows, grouped] = await Promise.all([withdrawalRows({ status }, 'desc'), prisma.withdrawal.groupBy({ by: ['status'], _count: true })]);
   const counts = { PENDING: 0, APPROVED: 0, PAID: 0, REJECTED: 0 };
   for (const g of grouped) counts[g.status] = g._count;
   return { rows, counts };
