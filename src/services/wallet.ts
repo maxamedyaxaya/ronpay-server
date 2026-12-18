@@ -127,6 +127,8 @@ type TxOut = {
   status: 'credited' | 'pending' | 'paid' | 'approved' | 'rejected';
   at: string;
   name?: string;
+  /** Invite rewards: 1 = direct, 2–3 = from further down the invite chain (§4.5.1). */
+  level?: number;
   tier?: string;
   day?: number;
   method?: string;
@@ -188,7 +190,8 @@ export async function history(memberId: string, limit = 100): Promise<TxOut[]> {
         out.push({ ...base, kind: 'purchase', tier: t.tier ?? undefined });
         break;
       case 'REFERRAL_REWARD':
-        out.push({ ...base, kind: 'invite', name: who ? firstName(who) : undefined });
+        // level 2–3: a reward from a friend further down the invite chain (§4.5.1).
+        out.push({ ...base, kind: 'invite', name: who ? firstName(who) : undefined, level: t.level ?? 1 });
         break;
       case 'PACKAGE_LINK_REWARD':
         out.push({ ...base, kind: 'link', name: who ? firstName(who) : undefined, tier: t.tier ?? undefined });

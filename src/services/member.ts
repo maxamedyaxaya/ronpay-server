@@ -8,7 +8,7 @@ import { daily } from './daily.ts';
 import { ownedPackages } from './links.ts';
 import { notify } from './notify.ts';
 import { checkPin } from './pin.ts';
-import { loadSettings } from './settings.ts';
+import { inviteLevels, loadSettings } from './settings.ts';
 import { wallet } from './wallet.ts';
 
 // ---------- Profile ----------
@@ -108,11 +108,25 @@ export async function team(memberId: string) {
   });
   const rewards = await prisma.transaction.groupBy({
     by: ['sourceMemberId'],
-    where: { memberId, type: 'REFERRAL_REWARD', sourceMemberId: { in: invited.map((i) => i.id) } },
+    where: { memberId, type: 'REFERRAL_REWARD', level: 1, sourceMemberId: { in: invited.map((i) => i.id) } },
     _sum: { amount: true },
   });
   const rewardOf = new Map(rewards.map((r) => [r.sourceMemberId, r._sum.amount ?? 0n]));
   const s = await loadSettings();
+  // Referral levels (§4.5.1): people 2 and 3 steps down (counts only, no names) and the money from each level.
+  const [level2, level3, byLevel] = await Promise.all([
+    prisma.member.count({ where: { inviter: { inviterId: memberId } } }),
+    prisma.member.count({ where: { inviter: { inviter: { inviterId: memberId } } } }),
+    prisma.transaction.groupBy({ by: ['level'], where: { memberId, type: 'REFERRAL_REWARD' }, _sum: { amount: true } }),
+  ]);
+  const people = [invited.length, level2, level3];
+  const levels = inviteLevels(s).map((l, i) => ({
+    level: l.level,
+    on: l.on,
+    amount: l.amount,
+    people: people[i],
+    earned: byLevel.find((b) => b.level === l.level)?._sum.amount ?? 0n,
+  }));
   // No rank while the admin has the leaderboard switched off.
   const lb = s.leaderboardEnabled ? await leaderboard(memberId, 'month', false) : null;
   return {
@@ -125,6 +139,7 @@ export async function team(memberId: string) {
       reward: rewardOf.get(i.id) ?? 0n,
     })),
     rank: lb ? { rank: lb.me.rank, toTop: lb.me.toTop, top: s.leaderboardSize } : null,
+    levels,
   };
 }
 
@@ -143,18 +158,19 @@ export async function leaderboard(memberId: string, period: Period, check = true
   const since = periodStart(period) ?? new Date(0);
   const hide = s.leaderboardHideFlagged;
   // Only invited friends who bought a package count: one paid invite reward each (§4.8,
-  // owner's choice Dec 2026), so the count and the money always match.
+  // owner's choice Dec 2026), so the count and the money always match. Level 1 only: rewards from
+  // the people further down (Levels 2–3) don't count.
   const rows = await prisma.$queryRaw<Row[]>`
     SELECT i.id, COUNT(t.id)::bigint AS invites
     FROM transactions t JOIN members i ON i.id = t."memberId"
-    WHERE t.type = 'REFERRAL_REWARD' AND t."createdAt" >= ${since} AND (${!hide} OR i.flagged = false)
+    WHERE t.type = 'REFERRAL_REWARD' AND t.level = 1 AND t."createdAt" >= ${since} AND (${!hide} OR i.flagged = false)
     GROUP BY i.id
     ORDER BY invites DESC, MIN(t."createdAt") ASC`;
   const top = rows.slice(0, s.leaderboardSize);
   const ids = top.map((r) => r.id);
   const [members, earned, tiers] = await Promise.all([
     prisma.member.findMany({ where: { id: { in: [...ids, memberId] } } }),
-    prisma.transaction.groupBy({ by: ['memberId'], where: { memberId: { in: [...ids, memberId] }, type: 'REFERRAL_REWARD', createdAt: { gte: since } }, _sum: { amount: true } }),
+    prisma.transaction.groupBy({ by: ['memberId'], where: { memberId: { in: [...ids, memberId] }, type: 'REFERRAL_REWARD', level: 1, createdAt: { gte: since } }, _sum: { amount: true } }),
     prisma.package.findMany({ where: { memberId: { in: ids } }, select: { memberId: true, price: true, tier: true } }),
   ]);
   const byId = new Map(members.map((m) => [m.id, m]));

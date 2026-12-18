@@ -178,6 +178,7 @@ const money = z.bigint().min(0n).max(10_000_000_000n);
 const settingsChange = z
   .object({
     inviteReward: money,
+    inviteLevels: z.object({ levels: z.array(z.object({ on: z.boolean(), amount: money })).length(3), reason: z.string().max(300) }),
     depositMinimum: money,
     housePurchaseCode: z.string().max(10),
     withdraw: z.object({ minimum: money, dailyLimit: money, holdDays: z.number().int(), feePercent: z.number() }),

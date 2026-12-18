@@ -6,7 +6,7 @@ import type { Tx } from '../lib/prisma.ts';
 import { addTx, balanceOf, lockMember } from './ledger.ts';
 import { findExactLink, findFreeLink, linkUrl } from './links.ts';
 import { notify } from './notify.ts';
-import { loadSettings } from './settings.ts';
+import { inviteLevels, loadSettings } from './settings.ts';
 
 /**
  * Buy a package from the wallet (CLAUDE.md §4.4). Runs inside the idempotent transaction, so
@@ -64,10 +64,25 @@ export async function buyPackage(tx: Tx, buyerId: string, tier: Tier, code: stri
     await tx.member.update({ where: { id: buyerId }, data: { firstPurchaseAt: new Date() } });
     // Paid even when the package was bought with the inviter's own code or link (owner's choice,
     // Dec 2026): the inviter then gets both rewards.
-    if (buyer.inviterId) {
-      const inviter = await tx.member.findUniqueOrThrow({ where: { id: buyer.inviterId } });
-      await credit(tx, inviter.id, inviter.flagged, { type: 'REFERRAL_REWARD', amount: s.inviteReward, sourceMemberId: buyerId });
-      if (!inviter.flagged) await notify(tx, inviter.id, 'inviteReward', { name: firstName(buyer.name) }, { amount: s.inviteReward });
+    // Referral levels (client request, Dec 2026): Level 1 = the inviter, Level 2 = who invited them,
+    // Level 3 = one more step up. A level that is off pays nothing; a short chain pays only the
+    // levels that exist; nothing past Level 3.
+    const seen = new Set([buyerId]);
+    let nextId = buyer.inviterId;
+    let below = buyer; // the member just under the earner, named in Level 2–3 notifications
+    for (const lv of inviteLevels(s)) {
+      if (!nextId || seen.has(nextId)) break;
+      seen.add(nextId);
+      const earner = await tx.member.findUniqueOrThrow({ where: { id: nextId } });
+      if (lv.on && lv.amount > 0n) {
+        await credit(tx, earner.id, earner.flagged, { type: 'REFERRAL_REWARD', amount: lv.amount, sourceMemberId: buyerId, level: lv.level });
+        if (!earner.flagged) {
+          if (lv.level === 1) await notify(tx, earner.id, 'inviteReward', { name: firstName(buyer.name) }, { amount: lv.amount });
+          else await notify(tx, earner.id, 'inviteRewardLevel', { level: lv.level, name: firstName(buyer.name), via: firstName(below.name) }, { amount: lv.amount });
+        }
+      }
+      below = earner;
+      nextId = earner.inviterId;
     }
   }
 
@@ -75,7 +90,7 @@ export async function buyPackage(tx: Tx, buyerId: string, tier: Tier, code: stri
   return { id: pkg.id, tier: pkg.tier, price: pkg.price, boughtAt: pkg.boughtAt.toISOString(), url: linkUrl(pkg.code), buyers: [] };
 }
 
-type Reward = { type: 'PACKAGE_LINK_REWARD' | 'REFERRAL_REWARD'; amount: bigint; sourceMemberId: string; packageId?: string; tier?: Tier };
+type Reward = { type: 'PACKAGE_LINK_REWARD' | 'REFERRAL_REWARD'; amount: bigint; sourceMemberId: string; packageId?: string; tier?: Tier; level?: number };
 
 /** Pays a reward into the ledger, or holds it while the earner is flagged (§4.10). */
 async function credit(tx: Tx, memberId: string, flagged: boolean, r: Reward) {

@@ -7,7 +7,7 @@ import { addDays, dayOf, periodStart, startOfDayAt, weekdayIndex, weekStartOf } 
 import { audit } from './audit.ts';
 import { sumAmounts, weekAmounts } from './daily.ts';
 import { addTx, balanceOf, lockMember } from './ledger.ts';
-import { loadSettings } from './settings.ts';
+import { inviteLevels, loadSettings } from './settings.ts';
 import { requestPasswordReset } from './auth.ts';
 import * as wallet from './wallet.ts';
 
@@ -245,7 +245,7 @@ export async function getMember(id: string) {
       type: l.type,
       amount: l.amount,
       at: iso(l.createdAt),
-      label: LEDGER_LABEL[l.type],
+      label: l.type === 'REFERRAL_REWARD' && (l.level ?? 1) > 1 ? `Level ${l.level} invite reward` : LEDGER_LABEL[l.type],
       note: l.reason ?? (l.sourceMember ? `From ${l.sourceMember.name}` : l.tier ? TIER_NAMES[l.tier] : ''),
     })),
     security: {
@@ -295,7 +295,7 @@ export async function clearFlag(adminId: string, id: string, reason: string) {
     await lockMember(tx, id);
     const held = await tx.heldReward.findMany({ where: { memberId: id, releasedAt: null, cancelledAt: null } });
     for (const h of held) {
-      await addTx(tx, { memberId: id, type: h.type, amount: h.amount, sourceMemberId: h.sourceMemberId, packageId: h.packageId, tier: h.tier, adminId });
+      await addTx(tx, { memberId: id, type: h.type, amount: h.amount, sourceMemberId: h.sourceMemberId, packageId: h.packageId, tier: h.tier, level: h.level, adminId });
       await tx.heldReward.update({ where: { id: h.id }, data: { releasedAt: new Date() } });
     }
     await tx.member.update({ where: { id }, data: { flagged: false, flagReason: null } });
@@ -731,6 +731,8 @@ export async function getSettings() {
   const [days, nextDays] = await Promise.all([weekAmounts(prisma, thisMonday), weekAmounts(prisma, addDays(thisMonday, 7))]);
   return {
     inviteReward: s.inviteReward,
+    /** Referral levels (§4.5.1): each with its on/off switch and amount. */
+    inviteLevels: inviteLevels(s),
     housePurchaseCode: s.housePurchaseCode,
     depositMinimum: s.depositMinimum,
     withdraw: { minimum: s.withdrawMinimum, dailyLimit: s.withdrawDailyLimit, holdDays: s.newAccountHoldDays, feePercent: s.withdrawFeePercent },
@@ -747,7 +749,9 @@ export async function getSettings() {
 export type AdminSettings = Awaited<ReturnType<typeof getSettings>>;
 /** What the admin sends for the daily reward: the 7 day amounts (Mon–Sun) and which week they are for. */
 export type DailyChange = { enabled: boolean; missedRule: AdminSettings['daily']['missedRule']; days: bigint[]; week: 'this' | 'next' };
-export type SettingsChange = Partial<Omit<AdminSettings, 'daily'>> & { daily?: DailyChange };
+/** The 3 referral levels, saved together with the admin's required reason (audit log). */
+export type InviteLevelsChange = { levels: { on: boolean; amount: bigint }[]; reason: string };
+export type SettingsChange = Partial<Omit<AdminSettings, 'daily' | 'inviteLevels'>> & { daily?: DailyChange; inviteLevels?: InviteLevelsChange };
 
 const describe = (v: unknown): string =>
   typeof v === 'bigint' ? formatUsd(v) : Array.isArray(v) ? v.join(', ') : typeof v === 'object' && v ? JSON.stringify(v, (_k, x) => (typeof x === 'bigint' ? formatUsd(x) : x)) : String(v);
@@ -765,6 +769,10 @@ export async function saveSettings(adminId: string, change: SettingsChange, labe
   }
   if (c.depositMinimum !== undefined && (c.depositMinimum < 100n || c.depositMinimum % 100n !== 0n)) throw new ApiError('VALIDATION', 'The minimum deposit must be at least $0.01, in whole cents.');
   if (c.inviteReward !== undefined && c.inviteReward < 0n) throw new ApiError('VALIDATION', 'The invite reward can’t be negative.');
+  if (c.inviteLevels) {
+    if (c.inviteLevels.levels.length !== 3 || c.inviteLevels.levels.some((l) => l.amount < 0n)) throw new ApiError('VALIDATION', 'Set an amount (0 or more) for each of the 3 levels.');
+    if (c.inviteLevels.reason.trim().length < 3) throw new ApiError('VALIDATION', 'Enter the reason for these changes.');
+  }
   if (c.housePurchaseCode !== undefined) {
     if (!INVITE_CODE_PATTERN.test(c.housePurchaseCode)) throw new ApiError('VALIDATION', 'The RoomPay code has 6 letters and numbers, without 0, O, 1, I or L.');
     if (await prisma.member.findUnique({ where: { inviteCode: c.housePurchaseCode } })) throw new ApiError('VALIDATION', 'A member already has this code. Pick another one.');
@@ -779,6 +787,10 @@ export async function saveSettings(adminId: string, change: SettingsChange, labe
   const before = await getSettings();
   const data: Prisma.SettingsUpdateInput = {};
   if (c.inviteReward !== undefined) data.inviteReward = c.inviteReward;
+  if (c.inviteLevels) {
+    const [l1, l2, l3] = c.inviteLevels.levels;
+    Object.assign(data, { inviteL1On: l1.on, inviteReward: l1.amount, inviteL2On: l2.on, inviteRewardL2: l2.amount, inviteL3On: l3.on, inviteRewardL3: l3.amount });
+  }
   if (c.housePurchaseCode !== undefined) data.housePurchaseCode = c.housePurchaseCode;
   if (c.depositMinimum !== undefined) data.depositMinimum = c.depositMinimum;
   if (c.withdraw) {
@@ -806,7 +818,15 @@ export async function saveSettings(adminId: string, change: SettingsChange, labe
         await tx.weeklyReward.upsert({ where: { weekStart }, update: row, create: { weekStart, ...row } });
       }
     }
+    // Referral levels: one audit line with the admin's reason.
+    if (c.inviteLevels) {
+      const show = (ls: { on: boolean; amount: bigint }[]) => ls.map((l, i) => `L${i + 1} ${l.on ? formatUsd(l.amount) : 'off'}`).join(' · ');
+      const b = show(before.inviteLevels);
+      const a = show(c.inviteLevels.levels);
+      if (b !== a) await audit(tx, adminId, 'Changed setting', `${label} · invite levels`, b, a, c.inviteLevels.reason.trim());
+    }
     for (const [k, v] of Object.entries(c) as [keyof AdminSettings, unknown][]) {
+      if (k === 'inviteLevels') continue;
       // Daily: compare the same fields on both sides (the week the admin saved).
       const d = c.daily;
       const b = describe(k === 'daily' && d ? { enabled: before.daily.enabled, missedRule: before.daily.missedRule, week: d.week, days: d.week === 'next' ? before.daily.nextDays : before.daily.days } : before[k]);
@@ -832,12 +852,12 @@ export async function getLeaderboard(period: 'today' | 'week' | 'month' | 'all')
   const rows = await prisma.$queryRaw<{ id: string; invites: bigint }[]>`
     SELECT i.id, COUNT(t.id)::bigint AS invites
     FROM transactions t JOIN members i ON i.id = t."memberId"
-    WHERE t.type = 'REFERRAL_REWARD' AND t."createdAt" >= ${since} AND (${!s.leaderboardHideFlagged} OR i.flagged = false)
+    WHERE t.type = 'REFERRAL_REWARD' AND t.level = 1 AND t."createdAt" >= ${since} AND (${!s.leaderboardHideFlagged} OR i.flagged = false)
     GROUP BY i.id ORDER BY invites DESC, MIN(t."createdAt") ASC LIMIT ${s.leaderboardSize}`;
   const ids = rows.map((r) => r.id);
   const [members, earned, pkgs] = await Promise.all([
     prisma.member.findMany({ where: { id: { in: ids } }, select: { id: true, name: true } }),
-    prisma.transaction.groupBy({ by: ['memberId'], where: { memberId: { in: ids }, type: 'REFERRAL_REWARD', createdAt: { gte: since } }, _sum: { amount: true } }),
+    prisma.transaction.groupBy({ by: ['memberId'], where: { memberId: { in: ids }, type: 'REFERRAL_REWARD', level: 1, createdAt: { gte: since } }, _sum: { amount: true } }),
     prisma.package.findMany({ where: { memberId: { in: ids } }, select: { memberId: true, tier: true, price: true } }),
   ]);
   return rows.map((r, i) => ({

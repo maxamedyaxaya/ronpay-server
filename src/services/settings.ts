@@ -19,6 +19,13 @@ export async function loadSettings(db: Db = prisma) {
 }
 export type LoadedSettings = Awaited<ReturnType<typeof loadSettings>>;
 
+/** The 3 invite reward levels (§4.5.1): 1 = the direct inviter, 2 and 3 = the people above. */
+export const inviteLevels = (s: LoadedSettings) => [
+  { level: 1, on: s.inviteL1On, amount: s.inviteReward },
+  { level: 2, on: s.inviteL2On, amount: s.inviteRewardL2 },
+  { level: 3, on: s.inviteL3On, amount: s.inviteRewardL3 },
+];
+
 export async function priceOf(db: Db, tier: Tier) {
   const t = await db.packageTier.findUnique({ where: { tier } });
   return t;

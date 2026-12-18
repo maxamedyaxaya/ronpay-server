@@ -169,6 +169,8 @@ model Transaction {
   tier           Tier?
   /// Daily rewards: 1–7 within the week.
   day            Int?
+  /// Invite rewards: 1 = direct inviter, 2–3 = the people above (§4.5.1).
+  level          Int?
   /// Admin adjustments and refunds: the required reason.
   reason         String?
   adminId        String?
@@ -278,6 +280,7 @@ model HeldReward {
   sourceMemberId String?
   packageId      String?
   tier           Tier?
+  level          Int?
   releasedAt     DateTime?
   cancelledAt    DateTime?
   createdAt      DateTime  @default(now())
@@ -320,7 +323,13 @@ model DailyClaim {
 /// One row (id = 1) with every admin-editable setting.
 model Settings {
   id                      Int           @id @default(1)
+  /// Invite reward Level 1 (the direct inviter). Levels 2 and 3 pay the people above (§4.5.1).
   inviteReward            BigInt        @default(500)
+  inviteRewardL2          BigInt        @default(0)
+  inviteRewardL3          BigInt        @default(0)
+  inviteL1On              Boolean       @default(true)
+  inviteL2On              Boolean       @default(false)
+  inviteL3On              Boolean       @default(false)
   housePurchaseCode       String        @default("RPAY23")
   /// UNUSED since Dec 2026 (reward % and slots are per tier now). Kept until every running server
   /// is updated; then drop them in a migration.
