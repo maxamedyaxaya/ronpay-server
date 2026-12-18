@@ -183,6 +183,7 @@ const settingsChange = z
     housePurchaseCode: z.string().max(10),
     withdraw: z.object({ minimum: money, dailyLimit: money, holdDays: z.number().int(), feePercent: z.number() }),
     notes: z.object({ deposit: z.string().max(300), withdraw: z.string().max(300) }),
+    pages: z.object({ deposits: z.boolean(), withdrawals: z.boolean() }),
     daily: z.object({ enabled: z.boolean(), days: z.array(money).length(7), week: z.enum(['this', 'next']).default('this'), missedRule: z.enum(['LOSE', 'CLAIM_UNTIL_WEEK_END']) }),
     leaderboard: z.object({ enabled: z.boolean(), periods: z.array(z.enum(PERIODS)), size: z.number().int().min(3).max(100), hideFlagged: z.boolean() }),
     supportWhatsApp: z.string().max(20),

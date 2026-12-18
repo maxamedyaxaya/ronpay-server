@@ -33,16 +33,16 @@ const lockPackage = (db: Db, id: string) => db.$queryRaw`SELECT id FROM packages
 
 export type FoundLink = { house: true } | { house: false; owner: Member; pkg: Package; slotsLeft: number };
 
-/** Same account, or an account used on the same device (§4.1, §4.5.2). */
-async function isSelf(db: Db, buyerId: string, owner: Member) {
-  if (owner.id === buyerId) return true;
-  const buyer = await db.member.findUniqueOrThrow({ where: { id: buyerId }, select: { deviceIds: true } });
-  return buyer.deviceIds.some((d) => owner.deviceIds.includes(d));
-}
+/**
+ * Only the same account counts as "yourself". Other accounts used on the same phone may use each
+ * other's links and codes (owner's choice, Dec 2026); the admin still sees a "Shared device" alert.
+ */
+const isSelf = (buyerId: string, owner: Member) => owner.id === buyerId;
 
 /**
- * A code typed at checkout (§4.4, §4.5.2): the RoomPay code, or a member's invite code, which
- * points at that member's OLDEST package of the same tier with free slots. `lock` = called from
+ * A code typed at checkout (§4.4, §4.5.2): the RoomPay code; a member's invite code, which
+ * points at that member's OLDEST package of the same tier with free slots; or one package's own
+ * code (shown on its Package details), which is that exact package link. `lock` = called from
  * the purchase transaction (locks the chosen link). Throws when the code can't be used.
  */
 export async function findFreeLink(db: Db, buyerId: string, typed: string, tier: Tier, lock: boolean): Promise<FoundLink> {
@@ -51,8 +51,11 @@ export async function findFreeLink(db: Db, buyerId: string, typed: string, tier:
   const s = await loadSettings(db);
   if (code === s.housePurchaseCode) return { house: true };
   const owner = await memberByInviteCode(code, db);
-  if (!owner) throw new ApiError('INVITE_NOT_FOUND', 'No member has this code');
-  if (await isSelf(db, buyerId, owner)) throw new ApiError('SELF_INVITE', 'This is your own code');
+  if (!owner) {
+    if (await linkByCode(code, db)) return findExactLink(db, buyerId, code, tier, lock);
+    throw new ApiError('INVITE_NOT_FOUND', 'No member has this code');
+  }
+  if (isSelf(buyerId, owner)) throw new ApiError('SELF_INVITE', 'This is your own code');
   const candidates = await db.package.findMany({ where: { memberId: owner.id, tier }, orderBy: [{ boughtAt: 'asc' }, { id: 'asc' }] });
   for (const pkg of candidates) {
     if (lock) await lockPackage(db, pkg.id);
@@ -67,8 +70,8 @@ export async function findExactLink(db: Db, buyerId: string, linkCode: string, t
   const found = await linkByCode(linkCode, db);
   if (!found) throw new ApiError('NOT_FOUND', 'This package link does not exist');
   const { member: owner, ...pkg } = found;
-  if (await isSelf(db, buyerId, owner)) throw new ApiError('SELF_INVITE', 'This is your own package link');
-  if (pkg.tier !== tier) throw new ApiError('INVALID_INPUT', 'This link is for another package');
+  if (isSelf(buyerId, owner)) throw new ApiError('SELF_INVITE', 'This is your own package link');
+  if (pkg.tier !== tier) throw new ApiError('INVALID_INPUT', 'This code is for another package');
   if (lock) await lockPackage(db, pkg.id);
   const used = await usedSlots(db, pkg.id);
   if (used >= pkg.slots) throw new ApiError('NO_FREE_SLOTS', 'This package link has no free slots', { name: firstName(owner.name) });
@@ -105,6 +108,8 @@ export async function ownedPackages(memberId: string, id?: string) {
     price: p.price,
     boughtAt: p.boughtAt.toISOString(),
     url: linkUrl(p.code),
+    /** This package's own code: typed at checkout, it buys through this exact link. */
+    code: p.code,
     slots: p.slots,
     rewardPercent: p.rewardBp / 100,
     buyers: p.sales.map((s) => ({ name: s.member.name, initials: initialsOf(s.member.name), at: s.boughtAt.toISOString() })),

@@ -75,7 +75,8 @@ async function newInviteCode() {
   for (;;) {
     const code = randomCode(6);
     if (code === house) continue;
-    if (!(await prisma.member.findUnique({ where: { inviteCode: code } }))) return code;
+    // Never the same as a package code either: both can be typed at checkout.
+    if (!(await prisma.member.findUnique({ where: { inviteCode: code } })) && !(await prisma.package.findUnique({ where: { code } }))) return code;
   }
 }
 
@@ -98,11 +99,8 @@ export async function signUp(req: SignUp): Promise<Tokens> {
   const byCode = !link && req.inviteCode ? await memberByInviteCode(req.inviteCode) : null;
   if (!link && req.inviteCode && !byCode) throw new ApiError('INVITE_NOT_FOUND', 'No member has this invite code');
   const inviter = link?.member ?? byCode;
-  // No self-invites: an invite from an account used on this same device is refused (§4.1).
-  // Trying is not flagged (owner's choice, Dec 2026): the sign-up is simply refused.
-  if (inviter && req.deviceId && inviter.deviceIds.includes(req.deviceId)) {
-    throw new ApiError('SELF_INVITE', 'You can’t use an invite from an account on this device');
-  }
+  // An invite from another account on this same phone is allowed (owner's choice, Dec 2026);
+  // the admin still sees accounts that share a device.
 
   const passwordHash = await hashSecret(req.password);
   const member = await prisma.member.create({

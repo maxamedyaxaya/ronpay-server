@@ -14,6 +14,7 @@ export type DepositIn = { method: string; amount: bigint; payer: string; payerAc
 
 /** Send a deposit for review. It stays PENDING until an admin approves it. */
 export async function submitDeposit(tx: Tx, memberId: string, req: DepositIn) {
+  if (!(await loadSettings(tx)).depositsOpen) throw new ApiError('DEPOSITS_PAUSED', 'Deposits are paused right now. Please contact the admin.');
   const [group, key] = req.method.split(':');
   const account = await tx.depositAccount.findUnique({ where: { key: key ?? '' } });
   if (!account || !account.active || (group === 'bank') !== (account.kind === 'BANK') || (group !== 'bank' && group !== 'mobile')) {
@@ -65,6 +66,7 @@ export async function requestWithdrawal(tx: Tx, memberId: string, amount: bigint
   await lockMember(tx, memberId);
   const m = await tx.member.findUniqueOrThrow({ where: { id: memberId } });
   const s = await loadSettings(tx);
+  if (!s.withdrawalsOpen) throw new ApiError('WITHDRAWALS_PAUSED', 'Withdrawals are paused right now. Please contact the admin.');
   if (!m.emailConfirmedAt) throw new ApiError('EMAIL_NOT_CONFIRMED', 'Confirm your email first');
   if (!m.withdrawNumber || !m.withdrawMethod) throw new ApiError('NO_WITHDRAW_NUMBER', 'Add a withdrawal number first');
   // The admin may have turned this method off since (§4.7): the member picks another one.

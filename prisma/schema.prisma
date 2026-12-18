@@ -352,6 +352,9 @@ model Settings {
   leaderboardHideFlagged  Boolean       @default(true)
   leaderboardEnabled      Boolean       @default(true)
   dailyEnabled            Boolean       @default(true)
+  /// Admin switches (Dec 2026): while off, members can't send new deposits / withdrawal requests.
+  depositsOpen            Boolean       @default(true)
+  withdrawalsOpen         Boolean       @default(true)
   /// Admin panel: log out after this many idle minutes.
   sessionTimeoutMinutes   Int           @default(30)
   updatedAt               DateTime      @updatedAt

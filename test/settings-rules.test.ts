@@ -1,6 +1,7 @@
 import { afterAll, beforeEach, describe, expect, it } from 'vitest';
 
 import { hashSecret } from '../src/lib/hash.ts';
+import { addDays, dayOf } from '../src/lib/time.ts';
 import { balance, buy, call, fund, key, prisma, readyToWithdraw, resetDb, signUp } from './helpers.ts';
 
 /**
@@ -150,29 +151,44 @@ describe('admin switches', () => {
     expect((await call('post', '/me/daily/claim', {}, { token: a.token, key: key() })).body.error.code).toBe('NOT_AVAILABLE');
   }, LONG);
 
-  it('a new member starts on Day 1; the cycle restarts after Day 7', async () => {
+  it('the day waits for the member: missed days never skip, and there is one round of 7', async () => {
+    const token = await adminToken();
+    const days = [$(0.01), $(0.02), $(0.03), $(0.04), $(0.05), $(0.06), $(0.07)];
+    await call('patch', '/admin/settings', { change: { daily: { enabled: true, missedRule: 'LOSE', days, week: 'this' } } }, { token });
     const a = await signUp('Asha Test');
-    expect((await call('get', '/me/daily', undefined, { token: a.token })).body).toMatchObject({ todayIndex: 0, claimedDays: [], missedClaimable: [] });
-    // Signed up 9 days ago: Day 1 … Day 7, then Day 1, Day 2 → today is Day 3 of the second cycle.
-    await prisma.member.update({ where: { id: a.id }, data: { createdAt: new Date(Date.now() - 9 * 86_400_000) } });
-    expect((await call('get', '/me/daily', undefined, { token: a.token })).body.todayIndex).toBe(2);
+    const info = () => call('get', '/me/daily', undefined, { token: a.token }).then((r) => r.body);
+    expect(await info()).toMatchObject({ todayIndex: 0, claimedDays: [], finished: false, canClaim: true });
+    // Collected Day 1 and Day 2 a week ago, then missed 5 days: today is still Day 3.
+    await prisma.dailyClaim.createMany({ data: [8, 7].map((n) => ({ memberId: a.id, day: addDays(dayOf(), -n), amount: 1n })) });
+    expect(await info()).toMatchObject({ todayIndex: 2, claimedDays: [0, 1], claimedToday: false, dailyAmount: days[2] });
+    // Older apps may send a day: only the next day is accepted.
+    expect((await call('post', '/me/daily/claim', { day: 0 }, { token: a.token, key: key() })).body.error.code).toBe('NOT_AVAILABLE');
+    expect((await call('post', '/me/daily/claim', {}, { token: a.token, key: key() })).body.amount).toBe(days[2]);
+    expect(await info()).toMatchObject({ todayIndex: 2, claimedToday: true, canClaim: false, finished: false });
+    expect((await call('post', '/me/daily/claim', {}, { token: a.token, key: key() })).body.error.code).toBe('ALREADY_CLAIMED');
+    // Days 4–7 collected on later days → finished: hidden and never claimable again.
+    await prisma.dailyClaim.deleteMany({ where: { memberId: a.id, day: dayOf() } });
+    await prisma.dailyClaim.createMany({ data: [6, 5, 4, 3, 2].map((n) => ({ memberId: a.id, day: addDays(dayOf(), -n), amount: 1n })) });
+    expect(await info()).toMatchObject({ finished: true, canClaim: false, claimedDays: [0, 1, 2, 3, 4, 5, 6] });
+    expect((await call('post', '/me/daily/claim', {}, { token: a.token, key: key() })).body.error.code).toBe('NOT_AVAILABLE');
   }, LONG);
 
-  it('missed days can be claimed later in the cycle when the admin allows it', async () => {
+  it('the admin can pause new deposits and withdrawal requests', async () => {
     const token = await adminToken();
-    const today = 3; // signed up 3 days ago: today is Day 4
     const a = await signUp('Asha Test');
-    await prisma.member.update({ where: { id: a.id }, data: { createdAt: new Date(Date.now() - today * 86_400_000) } });
-    await fund(a, 1);
-    await buy(a, 'bronze', 'RPAY23');
-    const days = [$(0.01), $(0.02), $(0.03), $(0.04), $(0.05), $(0.06), $(0.07)];
-    await call('patch', '/admin/settings', { change: { daily: { enabled: true, missedRule: 'CLAIM_UNTIL_WEEK_END', days, week: 'this' } } }, { token });
-    const d = (await call('get', '/me/daily', undefined, { token: a.token })).body;
-    expect(d.missedClaimable).toEqual([...Array(today).keys()]);
-    expect((await call('post', '/me/daily/claim', { day: 0 }, { token: a.token, key: key() })).status).toBe(200);
-    expect(await balance(a)).toBe(days[0]);
-    // A day later in the cycle than today can't be claimed yet.
-    expect((await call('post', '/me/daily/claim', { day: 5 }, { token: a.token, key: key() })).body.error.code).toBe('NOT_AVAILABLE');
+    await fund(a, 20);
+    await readyToWithdraw(a);
+    const pause = (deposits: boolean, withdrawals: boolean) => call('patch', '/admin/settings', { change: { pages: { deposits, withdrawals } } }, { token });
+    expect((await pause(false, false)).status).toBe(200);
+    expect((await call('get', '/admin/settings', undefined, { token })).body.pages).toEqual({ deposits: false, withdrawals: false });
+    expect((await call('get', '/config')).body.features).toMatchObject({ deposits: false, withdrawals: false });
+    const dep = await call('post', '/me/deposits', { method: 'mobile:zaad', amount: 100000n, payer: '063 000 0000', reference: 'REFPAUSED1' }, { token: a.token, key: key() });
+    expect(dep.body.error.code).toBe('DEPOSITS_PAUSED');
+    const wd = await call('post', '/me/withdrawals', { amount: 100000n, pin: '1234' }, { token: a.token, key: key() });
+    expect(wd.body.error.code).toBe('WITHDRAWALS_PAUSED');
+    expect((await prisma.auditLog.count({ where: { entity: { contains: 'pages' } } })) > 0).toBe(true);
+    await pause(true, true);
+    expect((await call('post', '/me/deposits', { method: 'mobile:zaad', amount: 100000n, payer: '063 000 0000', reference: 'REFPAUSED2' }, { token: a.token, key: key() })).status).toBe(200);
   }, LONG);
 
   it('leaderboard off: members can’t open it', async () => {

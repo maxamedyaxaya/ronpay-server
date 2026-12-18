@@ -87,7 +87,7 @@ export async function buyPackage(tx: Tx, buyerId: string, tier: Tier, code: stri
   }
 
   // A new package has no buyers yet.
-  return { id: pkg.id, tier: pkg.tier, price: pkg.price, boughtAt: pkg.boughtAt.toISOString(), url: linkUrl(pkg.code), buyers: [] };
+  return { id: pkg.id, tier: pkg.tier, price: pkg.price, boughtAt: pkg.boughtAt.toISOString(), url: linkUrl(pkg.code), code: pkg.code, buyers: [] };
 }
 
 type Reward = { type: 'PACKAGE_LINK_REWARD' | 'REFERRAL_REWARD'; amount: bigint; sourceMemberId: string; packageId?: string; tier?: Tier; level?: number };
@@ -103,7 +103,10 @@ async function credit(tx: Tx, memberId: string, flagged: boolean, r: Reward) {
 async function newLinkCode(tx: Tx, tier: Tier) {
   for (;;) {
     const code = randomCode(6, tier[0].toUpperCase());
-    if (!(await tx.package.findUnique({ where: { code } }))) return code;
+    // Never the same as an invite code or the RoomPay code: both can be typed at checkout.
+    if (await tx.package.findUnique({ where: { code } })) continue;
+    if (await tx.member.findUnique({ where: { inviteCode: code } })) continue;
+    if (code !== (await loadSettings(tx)).housePurchaseCode) return code;
   }
 }
 

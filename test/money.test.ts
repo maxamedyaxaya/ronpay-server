@@ -102,11 +102,17 @@ describe('invite reward (§4.5.1)', () => {
     expect(r.body.error.code).toBe('INVITE_NOT_FOUND');
   });
 
-  it('refuses an invite from an account on the same device', async () => {
+  it('allows invites and package codes between two accounts on the same phone (owner, Dec 2026)', async () => {
     const owner = await signUp('Owner Test', { device: 'device-same-123' });
+    await fund(owner, 1);
+    await buy(owner, 'bronze', HOUSE);
     const r = await call('post', '/auth/sign-up', { name: 'Second Test', email: 'second@roonpay.example', password: 'Test-pass-123', inviteCode: owner.inviteCode }, { device: 'device-same-123' });
-    expect(r.body.error.code).toBe('SELF_INVITE');
-  });
+    expect(r.status).toBe(200);
+    const second = { id: '', token: r.body.token as string, inviteCode: '', email: 'second@roonpay.example' };
+    await fund(second, 1);
+    expect((await buy(second, 'bronze', owner.inviteCode)).status).toBe(200);
+    expect(await balance(owner)).toBe($(0.9) + $(0.05));
+  }, LONG);
 });
 
 describe('package link (§4.5.2)', () => {
@@ -121,6 +127,38 @@ describe('package link (§4.5.2)', () => {
     const pkgs = (await call('get', '/me/packages', undefined, { token: owner.token })).body;
     expect(pkgs[0].buyers).toHaveLength(1);
   });
+
+  it('a package’s own code buys through that exact package (Package details)', async () => {
+    const owner = await signUp('Owner Test');
+    await fund(owner, 2);
+    await buy(owner, 'bronze', HOUSE);
+    // Fill the first bronze, buy a second one: its code must use the second package's slots.
+    for (let i = 0; i < 5; i++) {
+      const b = await signUp(`Filler ${i}`);
+      await fund(b, 1);
+      await buy(b, 'bronze', owner.inviteCode);
+    }
+    await buy(owner, 'bronze', HOUSE);
+    const [newest] = (await call('get', '/me/packages', undefined, { token: owner.token })).body;
+    expect(newest.code).toMatch(/^B[A-Z2-9]{5}$/);
+    expect(newest.url.endsWith(`/p/${newest.code}`)).toBe(true);
+    const buyer = await signUp('Buyer Test');
+    await fund(buyer, 1);
+    const who = await call('get', `/code-owner?code=${newest.code.toLowerCase()}&tier=bronze`, undefined, { token: buyer.token });
+    expect(who.body).toMatchObject({ name: 'Owner Test', slotsLeft: 5 });
+    expect((await buy(buyer, 'silver', newest.code)).body.error.code).toBe('INVALID_INPUT');
+    expect((await buy(buyer, 'bronze', newest.code)).status).toBe(200);
+    const after = (await call('get', '/me/packages', undefined, { token: owner.token })).body;
+    expect(after[0].buyers).toHaveLength(1);
+  }, LONG);
+
+  it('refuses your own package code, already at the checkout preview', async () => {
+    const owner = await signUp('Owner Test');
+    await fund(owner, 2);
+    const bought = await buy(owner, 'bronze', HOUSE);
+    const code = bought.body.code as string;
+    expect((await call('get', `/code-owner?code=${code}&tier=bronze`, undefined, { token: owner.token })).body.error.code).toBe('SELF_INVITE');
+  }, LONG);
 
   it('lets a member buy the same tier again only when their package is full (§4.4)', async () => {
     const owner = await signUp('Owner Test');

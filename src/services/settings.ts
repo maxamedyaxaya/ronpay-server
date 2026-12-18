@@ -61,7 +61,7 @@ export async function getConfig() {
     withdrawMethods: payout.map((m) => ({ key: m.key, name: m.name })),
     deposit: { minimum: s.depositMinimum },
     /** Admin switches: the apps hide these parts while they are off. */
-    features: { daily: s.dailyEnabled, leaderboard: s.leaderboardEnabled },
+    features: { daily: s.dailyEnabled, leaderboard: s.leaderboardEnabled, deposits: s.depositsOpen, withdrawals: s.withdrawalsOpen },
     notes: { deposit: s.depositNote, withdraw: s.withdrawNote },
     leaderboardPeriods: s.leaderboardPeriods,
     /** The member website (SITE_URL): invite links point here, like package links (§4.5). */

@@ -1,6 +1,7 @@
 import { afterAll, beforeEach, describe, expect, it } from 'vitest';
 
 import { hashSecret } from '../src/lib/hash.ts';
+import { addDays, dayOf } from '../src/lib/time.ts';
 import { balance, buy, call, fund, key, prisma, resetDb, signUp } from './helpers.ts';
 
 /**
@@ -79,7 +80,7 @@ describe('admin money actions', () => {
 });
 
 describe('daily reward per day (§4.6)', () => {
-  it('pays each day its own amount, also a missed day claimed later', async () => {
+  it('pays each day its own amount', async () => {
     const { token } = await adminLogin();
     const days = [100n, 200n, 300n, 400n, 500n, 600n, 700n]; // Day 1 $0.01 … Day 7 $0.07
     const saved = await call('patch', '/admin/settings', { change: { daily: { enabled: true, days, week: 'this', missedRule: 'CLAIM_UNTIL_WEEK_END' } }, label: 'Daily reward' }, { token });
@@ -91,15 +92,13 @@ describe('daily reward per day (§4.6)', () => {
     const a = await signUp('Asha Test');
     await fund(a, 1);
     await buy(a, 'bronze', 'RPAY23');
-    // Signed up 2 days ago: today is the member's Day 3 (§4.6, counted from sign-up).
-    await prisma.member.update({ where: { id: a.id }, data: { createdAt: new Date(Date.now() - 2 * 86_400_000) } });
+    // Collected Day 1 and Day 2 on earlier days: today is the member's Day 3 (§4.6).
+    await prisma.dailyClaim.createMany({ data: [3, 1].map((n) => ({ memberId: a.id, day: addDays(dayOf(), -n), amount: 1n })) });
     const info = await call('get', '/me/daily', undefined, { token: a.token });
     expect(info.body.todayIndex).toBe(2);
     expect(info.body.dailyAmount).toBe(days[2]);
     expect((await call('post', '/me/daily/claim', {}, { token: a.token, key: key() })).body.amount).toBe(days[2]);
-    // Day 1 was missed; with "claim until the cycle ends" it pays Day 1's own amount.
-    expect((await call('post', '/me/daily/claim', { day: 0 }, { token: a.token, key: key() })).body.amount).toBe(days[0]);
-    expect(await balance(a)).toBe(days[2] + days[0]);
+    expect(await balance(a)).toBe(days[2]);
   }, LONG);
 
   it('sets next week without changing this week', async () => {

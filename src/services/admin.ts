@@ -737,6 +737,8 @@ export async function getSettings() {
     depositMinimum: s.depositMinimum,
     withdraw: { minimum: s.withdrawMinimum, dailyLimit: s.withdrawDailyLimit, holdDays: s.newAccountHoldDays, feePercent: s.withdrawFeePercent },
     notes: { deposit: s.depositNote, withdraw: s.withdrawNote },
+    /** Open = members can send new deposits / withdrawal requests (the admin can pause each). */
+    pages: { deposits: s.depositsOpen, withdrawals: s.withdrawalsOpen },
     /** days / nextDays: Mon–Sun of this week and next week (next = this week's unless set on its own). */
     daily: { enabled: s.dailyEnabled, missedRule: s.missedDayRule, weeklyTotal: sumAmounts(days), days, nextDays, thisWeekStart: thisMonday },
     leaderboard: { enabled: s.leaderboardEnabled, periods: s.leaderboardPeriods, size: s.leaderboardSize, hideFlagged: s.leaderboardHideFlagged },
@@ -775,7 +777,7 @@ export async function saveSettings(adminId: string, change: SettingsChange, labe
   }
   if (c.housePurchaseCode !== undefined) {
     if (!INVITE_CODE_PATTERN.test(c.housePurchaseCode)) throw new ApiError('VALIDATION', 'The RoomPay code has 6 letters and numbers, without 0, O, 1, I or L.');
-    if (await prisma.member.findUnique({ where: { inviteCode: c.housePurchaseCode } })) throw new ApiError('VALIDATION', 'A member already has this code. Pick another one.');
+    if ((await prisma.member.findUnique({ where: { inviteCode: c.housePurchaseCode } })) || (await prisma.package.findUnique({ where: { code: c.housePurchaseCode } }))) throw new ApiError('VALIDATION', 'A member already has this code. Pick another one.');
   }
   if (c.daily && (c.daily.days.length !== 7 || c.daily.days.some((d) => d < 0n))) throw new ApiError('VALIDATION', 'Set an amount (0 or more) for each of the 7 days.');
   if (c.leaderboard && c.leaderboard.periods.length === 0) throw new ApiError('VALIDATION', 'Show at least one period.');
@@ -797,6 +799,7 @@ export async function saveSettings(adminId: string, change: SettingsChange, labe
     Object.assign(data, { withdrawMinimum: c.withdraw.minimum, withdrawDailyLimit: c.withdraw.dailyLimit, newAccountHoldDays: c.withdraw.holdDays, withdrawFeeBp: Math.round(c.withdraw.feePercent * 100) });
   }
   if (c.notes) Object.assign(data, { depositNote: c.notes.deposit.trim(), withdrawNote: c.notes.withdraw.trim() });
+  if (c.pages) Object.assign(data, { depositsOpen: c.pages.deposits, withdrawalsOpen: c.pages.withdrawals });
   if (c.daily) Object.assign(data, { dailyEnabled: c.daily.enabled, missedDayRule: c.daily.missedRule });
   if (c.leaderboard) {
     Object.assign(data, { leaderboardEnabled: c.leaderboard.enabled, leaderboardPeriods: c.leaderboard.periods, leaderboardSize: c.leaderboard.size, leaderboardHideFlagged: c.leaderboard.hideFlagged });
