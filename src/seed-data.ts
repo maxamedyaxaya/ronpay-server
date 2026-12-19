@@ -27,7 +27,9 @@ export async function seedBasics() {
     { kind: 'MOBILE', key: 'sahal', name: 'Sahal', merchant: '000 003', merchantName: 'RoomPay Ltd' },
     { kind: 'BANK', key: 'salaam', name: 'Salaam Bank', short: 'SB', accountName: 'RoomPay Ltd', accountNumber: '0000 0000 0000', branch: 'Hargeisa main branch' },
   ] as const;
-  for (const [i, a] of accounts.entries()) {
+  // Only on an empty list, so placeholders the owner removed never come back.
+  const firstRun = (await prisma.depositAccount.count()) === 0;
+  for (const [i, a] of firstRun ? accounts.entries() : []) {
     await prisma.depositAccount.upsert({ where: { key: a.key }, update: {}, create: { ...a, sortOrder: i } });
   }
   // Where members can be paid (§4.7); the admin changes this list in the panel.
