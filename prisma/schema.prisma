@@ -293,7 +293,7 @@ model HeldReward {
 
 /// The weekly total the admin sets (§4.6). The latest week at or before today applies.
 model WeeklyReward {
-  /// Monday of the week (Somalia time), as a date.
+  /// Monday of the week (UTC+3), as a date.
   weekStart   DateTime @id @db.Date
   /// The sum of the 7 days (or, for old rows with no dayAmounts, the total split by 7).
   weeklyTotal BigInt
@@ -308,7 +308,7 @@ model DailyClaim {
   id       String   @id @default(cuid())
   memberId String
   member   Member   @relation(fields: [memberId], references: [id])
-  /// The calendar day (Somalia time) the reward is for.
+  /// The calendar day (UTC+3) the reward is for.
   day      DateTime @db.Date
   amount   BigInt
   createdAt DateTime @default(now())

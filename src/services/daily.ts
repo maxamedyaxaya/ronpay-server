@@ -25,7 +25,7 @@ export async function weekAmounts(db: Db, weekStart: Date): Promise<bigint[]> {
 
 export const sumAmounts = (days: bigint[]) => days.reduce((a, b) => a + b, 0n);
 
-/** The member's progress: claims so far (0–7) and whether one was made today (Somalia time). */
+/** The member's progress: claims so far (0–7) and whether one was made today (UTC+3). */
 async function progressOf(db: Db, memberId: string, today = dayOf()) {
   const [count, todays] = await Promise.all([
     db.dailyClaim.count({ where: { memberId } }),

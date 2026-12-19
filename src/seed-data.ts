@@ -25,7 +25,7 @@ export async function seedBasics() {
     { kind: 'MOBILE', key: 'evc', name: 'EVC Plus', merchant: '000 001', merchantName: 'RoomPay Ltd' },
     { kind: 'MOBILE', key: 'edahab', name: 'eDahab', merchant: '000 002', merchantName: 'RoomPay Ltd' },
     { kind: 'MOBILE', key: 'sahal', name: 'Sahal', merchant: '000 003', merchantName: 'RoomPay Ltd' },
-    { kind: 'BANK', key: 'salaam', name: 'Salaam Bank', short: 'SB', accountName: 'RoomPay Ltd', accountNumber: '0000 0000 0000', branch: 'Hargeisa main branch' },
+    { kind: 'BANK', key: 'salaam', name: 'Salaam Bank', short: 'SB', accountName: 'RoomPay Ltd', accountNumber: '0000 0000 0000', branch: 'Main branch' },
   ] as const;
   // Only on an empty list, so placeholders the owner removed never come back.
   const firstRun = (await prisma.depositAccount.count()) === 0;
