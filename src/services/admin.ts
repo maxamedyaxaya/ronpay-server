@@ -1,5 +1,5 @@
 import type { Prisma, Tier } from '../generated/prisma/client.ts';
-import { initialsOf, INVITE_CODE_PATTERN, maskNumber } from '../lib/codes.ts';
+import { initialsOf, INVITE_CODE_PATTERN } from '../lib/codes.ts';
 import { ApiError } from '../lib/errors.ts';
 import { formatUsd, parseUsd, percentOf } from '../lib/money.ts';
 import { prisma } from '../lib/prisma.ts';
@@ -508,8 +508,8 @@ export async function listDeposits(status: DepositStatus | 'ALL') {
         amount: d.amount,
         ref: d.reference,
         payer: d.payer,
-        // Last 4 digits only (§6).
-        payerAccount: d.payerAccount ? maskNumber(d.payerAccount) : null,
+        // In full, so the admin can match the bank transfer (§6).
+        payerAccount: d.payerAccount,
         status: d.status,
         reason: d.rejectReason,
         at: iso(d.createdAt),

@@ -57,6 +57,15 @@ describe('admin money actions', () => {
     expect(await prisma.auditLog.count({ where: { action: 'Approved deposit', entityId: d.body.id } })).toBe(1);
   }, LONG);
 
+  it('shows the full account number a bank deposit was paid from (§6)', async () => {
+    const { token } = await adminLogin();
+    const a = await signUp('Asha Test');
+    const sent = await call('post', '/me/deposits', { method: 'bank:salaam', amount: $(5), payer: 'Asha Test', payerAccount: '0000 1234 5678', reference: 'ADMBANK1' }, { token: a.token, key: key() });
+    expect(sent.status).toBe(200);
+    const list = (await call('get', '/admin/deposits', undefined, { token })).body;
+    expect(list.rows.find((d: { ref: string }) => d.ref === 'ADMBANK1').payerAccount).toBe('0000 1234 5678');
+  }, LONG);
+
   it('adjusts a balance only with a reason, and never below zero', async () => {
     const { token } = await adminLogin();
     const a = await signUp('Asha Test');

@@ -106,9 +106,7 @@ describe('invite reward (§4.5.1)', () => {
     const owner = await signUp('Owner Test', { device: 'device-same-123' });
     await fund(owner, 1);
     await buy(owner, 'bronze', HOUSE);
-    const r = await call('post', '/auth/sign-up', { name: 'Second Test', email: 'second@roonpay.example', password: 'Test-pass-123', inviteCode: owner.inviteCode }, { device: 'device-same-123' });
-    expect(r.status).toBe(200);
-    const second = { id: '', token: r.body.token as string, inviteCode: '', email: 'second@roonpay.example' };
+    const second = await signUp('Second Test', { inviteCode: owner.inviteCode, device: 'device-same-123' });
     await fund(second, 1);
     expect((await buy(second, 'bronze', owner.inviteCode)).status).toBe(200);
     expect(await balance(owner)).toBe($(0.9) + $(0.05));
@@ -272,14 +270,31 @@ describe('daily reward (§4.6)', () => {
   });
 });
 
-describe('withdrawals (§4.7)', () => {
-  it('needs a confirmed email', async () => {
-    const a = await signUp('Asha Test');
-    await fund(a, 20);
+describe('email confirmation (§4.1)', () => {
+  it('refuses every money action until the email is confirmed, then allows it', async () => {
+    const a = await signUp('Asha Test', { unconfirmed: true });
     await call('put', '/me/pin', { newPin: '1234' }, { token: a.token });
-    const r = await call('post', '/me/withdrawals', { amount: $(10), pin: '1234' }, { token: a.token, key: key() });
-    expect(r.body.error.code).toBe('EMAIL_NOT_CONFIRMED');
+    const deposit = { method: 'mobile:zaad', amount: $(5), payer: '063 000 0000', reference: 'CONFIRM1' };
+    const tries: [string, unknown][] = [
+      ['/me/deposits', deposit],
+      ['/me/packages', { tier: 'bronze', code: HOUSE }],
+      ['/me/daily/claim', {}],
+      ['/me/withdrawals', { amount: $(10), pin: '1234' }],
+    ];
+    for (const [path, data] of tries) {
+      const r = await call('post', path, data, { token: a.token, key: key() });
+      expect(r.body.error?.code, path).toBe('EMAIL_NOT_CONFIRMED');
+    }
+    expect(await prisma.deposit.count({ where: { memberId: a.id } })).toBe(0);
+    // The profile still opens, so the app can show the Confirm your email screen.
+    expect((await call('get', '/me/profile', undefined, { token: a.token })).body.emailConfirmed).toBe(false);
+
+    await prisma.member.update({ where: { id: a.id }, data: { emailConfirmedAt: new Date() } });
+    expect((await call('post', '/me/deposits', deposit, { token: a.token, key: key() })).status).toBe(200);
   });
+});
+
+describe('withdrawals (§4.7)', () => {
 
   it('locks the full amount, keeps 5% commission, and pays out', async () => {
     const a = await signUp('Asha Test');

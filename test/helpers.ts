@@ -38,12 +38,12 @@ export async function call(method: 'get' | 'post' | 'put' | 'patch', path: strin
 
 export type TestMember = { id: string; token: string; inviteCode: string; email: string };
 
-/** A member signed up through the API (password and names are test values). */
-export async function signUp(name: string, extra: { inviteCode?: string; packageLink?: string; device?: string } = {}): Promise<TestMember> {
+/** A member signed up through the API, email confirmed unless `unconfirmed` (password and names are test values). */
+export async function signUp(name: string, extra: { inviteCode?: string; packageLink?: string; device?: string; unconfirmed?: boolean } = {}): Promise<TestMember> {
   const email = `${name.toLowerCase().replace(/\s+/g, '.')}.${Math.random().toString(36).slice(2, 7)}@roonpay.example`;
   const res = await call('post', '/auth/sign-up', { name, email, password: 'Test-pass-123', inviteCode: extra.inviteCode, packageLink: extra.packageLink }, { device: extra.device ?? `dev-${Math.random().toString(36).slice(2, 12)}` });
   if (res.status !== 200) throw new Error(`sign-up failed: ${JSON.stringify(res.body)}`);
-  const m = await prisma.member.findUniqueOrThrow({ where: { email } });
+  const m = await prisma.member.update({ where: { email }, data: { emailConfirmedAt: extra.unconfirmed ? null : new Date() } });
   return { id: m.id, token: res.body.token, inviteCode: m.inviteCode, email };
 }
 
@@ -62,9 +62,8 @@ export async function balance(m: TestMember) {
 
 export const buy = (m: TestMember, tier: string, code: string, k = key()) => call('post', '/me/packages', { tier, code }, { token: m.token, key: k });
 
-/** Confirms the email and sets PIN 1234 and a withdrawal number, so withdrawals can be tried. */
+/** Sets PIN 1234 and a withdrawal number, so withdrawals can be tried. */
 export async function readyToWithdraw(m: TestMember) {
-  await prisma.member.update({ where: { id: m.id }, data: { emailConfirmedAt: new Date() } });
   await call('put', '/me/pin', { newPin: '1234' }, { token: m.token });
   await call('put', '/me/withdraw-number', { method: 'zaad', number: '063 412 7781', pin: '1234' }, { token: m.token });
 }

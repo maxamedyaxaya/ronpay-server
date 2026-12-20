@@ -7,6 +7,7 @@ import { prisma } from '../lib/prisma.ts';
 import { me, requireMember } from '../middleware/auth.ts';
 import { depositLimit, withdrawLimit } from '../middleware/limits.ts';
 import { body, idempotencyKey, query } from '../middleware/validate.ts';
+import { needConfirmedEmail } from '../services/auth.ts';
 import { claimDaily, daily } from '../services/daily.ts';
 import { once } from '../services/idempotency.ts';
 import { ownedPackages } from '../services/links.ts';
@@ -76,12 +77,14 @@ memberRoutes.post('/me/notifications/:id/read', async (req, res) => {
 memberRoutes.post('/me/packages', async (req, res) => {
   const b = body(req, z.object({ tier: z.enum(TIERS), code: z.string().max(20).default(''), linkCode: z.string().max(20).optional() }));
   const id = me(req);
+  await needConfirmedEmail(id);
   res.json(await once(id, idempotencyKey(req), 'buyPackage', (tx) => buyPackage(tx, id, b.tier, b.code, b.linkCode)));
 });
 
 memberRoutes.post('/me/deposits', depositLimit, async (req, res) => {
   const b = body(req, z.object({ method: z.string().max(40), amount, payer: z.string().trim().min(2).max(80), payerAccount: z.string().max(40).optional(), reference: z.string().trim().min(3).max(60) }));
   const id = me(req);
+  await needConfirmedEmail(id);
   res.json(await once(id, idempotencyKey(req), 'submitDeposit', (tx) => wallet.submitDeposit(tx, id, b)));
 });
 
@@ -96,6 +99,7 @@ memberRoutes.post('/me/withdrawals', withdrawLimit, async (req, res) => {
 memberRoutes.post('/me/daily/claim', async (req, res) => {
   const b = body(req, z.object({ day: z.number().int().min(0).max(6).optional() }));
   const id = me(req);
+  await needConfirmedEmail(id);
   res.json(await once(id, idempotencyKey(req), 'claimDaily', (tx) => claimDaily(tx, id, b.day)));
 });
 

@@ -187,6 +187,12 @@ export async function sendEmailCode(memberId: string) {
   await issueCode(m.id, m.email, 'CONFIRM_EMAIL');
 }
 
+/** Until the email is confirmed a member can't use their account: no deposit, purchase, daily reward or withdrawal (§4.1). */
+export async function needConfirmedEmail(memberId: string) {
+  const m = await prisma.member.findUniqueOrThrow({ where: { id: memberId }, select: { emailConfirmedAt: true } });
+  if (!m.emailConfirmedAt) throw new ApiError('EMAIL_NOT_CONFIRMED', 'Confirm your email first');
+}
+
 export async function confirmEmail(memberId: string, code: string) {
   const m = await prisma.member.findUniqueOrThrow({ where: { id: memberId } });
   if (m.emailConfirmedAt) return;

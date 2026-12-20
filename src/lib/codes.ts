@@ -37,6 +37,3 @@ export function shortName(name: string) {
   const parts = name.trim().split(/\s+/);
   return parts.length > 1 ? `${parts[0]} ${parts[parts.length - 1][0].toUpperCase()}.` : (parts[0] ?? name);
 }
-
-/** "063 412 7781" → "••• 7781": a payer's deposit account in the admin lists (§6). */
-export const maskNumber = (n: string) => `••• ${n.replace(/\D/g, '').slice(-4)}`;
